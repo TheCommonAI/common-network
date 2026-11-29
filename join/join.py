@@ -1832,6 +1832,50 @@ def install_controls() -> None:
                          stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def wait_for_waitlist_launch(*, home=None, run=subprocess.run, sleep=time.sleep) -> None:
+    """A lightweight service wait, before runtime setup or model downloads."""
+    home = Path(home) if home is not None else Path.home() / ".common-network"
+    if not (home / "waitlist-installation-id").exists():
+        return
+    common_script = Path(__file__).resolve().with_name("common.py")
+    if not common_script.is_file():
+        common_script = Path(__file__).resolve().parent.parent / "common" / "common.py"
+    failures = 0
+    needs_registration = False
+    while True:
+        try:
+            try:
+                state = json.loads((home / "waitlist.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            if isinstance(state, dict) and state.get("launch_open") is True:
+                return
+            register = needs_registration or not isinstance(state, dict) or state.get("registered") is not True
+            command = [sys.executable, str(common_script), "--no-update", "waitlist"]
+            if register:
+                command.append("join")
+            result = run(command + ["--json"], capture_output=True, text=True, timeout=50)
+            status = json.loads(result.stdout)
+            count = status.get("installations")
+            if (result.returncode != 0 or type(count) is not int or count < 0
+                    or status.get("target") != 40 or type(status.get("open")) is not bool
+                    or status["open"] != (count >= 40)):
+                raise ValueError("launch status unavailable")
+            needs_registration = status.get("registered") is False
+            if needs_registration:
+                sleep(30)
+                continue
+            if status["open"]:
+                print(f"{status.get('area', 'Your area')} launch is open. Starting your background node.", flush=True)
+                return
+            failures = 0
+            print(f"{status.get('area', 'Local')} Waitlist: {count} / 40 installed. Serving will start automatically at launch.", flush=True)
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            failures += 1
+            print("Waiting for the local launch check; retrying automatically.", flush=True)
+        sleep(min(300, 30 * (2 ** min(failures, 4))))
+
+
 def install_permanent(args: argparse.Namespace) -> None:
     argv = _service_argv(args)
     system = platform.system()
@@ -2152,6 +2196,7 @@ def main() -> None:
         if args.permanent:
             install_permanent(args)
             return
+        wait_for_waitlist_launch()
         if args.cpu_threads:
             # Set these before launching the runtime: BLAS reads them when its libraries import.
             for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):

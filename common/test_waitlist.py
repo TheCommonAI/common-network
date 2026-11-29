@@ -39,9 +39,9 @@ class NativeWaitlist(unittest.TestCase):
             self.assertFalse(common._waitlist_join_ready())
         enrol.assert_called_once()
 
-    def test_normal_join_outside_adelaide_does_not_enrol(self):
+    def test_unknown_launch_area_does_not_enrol(self):
         with mock.patch.object(common, '_waitlist_status', return_value={**status(), 'eligible': False}), mock.patch.object(common, '_register_waitlist') as enrol:
-            self.assertTrue(common._waitlist_join_ready())
+            self.assertFalse(common._waitlist_join_ready())
         enrol.assert_not_called()
 
     def test_registers_once_with_stable_id_and_never_saves_ticket(self):
@@ -74,15 +74,11 @@ class NativeWaitlist(unittest.TestCase):
             common._register_waitlist('b' * 64)
         self.assertEqual(transport.call_args_list[0].args[2]['installationId'], 'a' * 32)
 
-    def test_join_stays_closed_before_model_downloads_or_background_service(self):
+    def test_closed_launch_allows_service_setup_but_still_holds_foreground_gate(self):
         self.enrolled()
-        args = argparse.Namespace(rest=[], json=False, no_update=True)
-        with mock.patch.object(common, 'http_json', return_value=status(39)), mock.patch.object(common, '_exec') as execute, contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaises(SystemExit) as result:
-                common.cmd_join_or_serve('join', 'https://unused.test', args)
-        self.assertEqual(result.exception.code, 2)
-        execute.assert_not_called()
-        self.assertFalse((self.home / 'join.py').exists())
+        with mock.patch.object(common, 'http_json', return_value=status(39)), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(common._waitlist_join_ready(defer_launch=True))
+            self.assertFalse(common._waitlist_join_ready())
 
     def test_non_local_chat_is_held_but_explicit_local_chat_still_works(self):
         self.enrolled()
@@ -106,6 +102,13 @@ class NativeWaitlist(unittest.TestCase):
         with mock.patch.object(common, 'http_json', side_effect=urllib.error.URLError('offline')), contextlib.redirect_stderr(io.StringIO()):
             self.assertFalse(common._waitlist_ready())
         self.assertNotIn('launch_open', common._waitlist_state())
+
+    def test_registered_area_is_retained_when_travelling(self):
+        self.enrolled()
+        common._save_waitlist_state(registered=True, region='us-ca')
+        with mock.patch.object(common, 'http_json', return_value={**status(39), 'region':'us-ca', 'area':'California'}) as transport:
+            common._waitlist_status()
+        self.assertIn('?area=us-ca', transport.call_args.args[1])
 
     def test_wrong_or_inconsistent_server_counts_never_unlock(self):
         self.enrolled()

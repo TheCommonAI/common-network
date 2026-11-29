@@ -153,7 +153,7 @@ class LauncherUpdateTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Updated launcher", result.stdout)
                 script = ("import sys; sys.path.insert(0, sys.argv[1]); import join; "
-                          "join.run_network_member=lambda *a, **k: print('Joining progress'); "
+                          "join.wait_for_waitlist_launch=lambda: None; join.run_network_member=lambda *a, **k: print('Joining progress'); "
                           "sys.argv=['join.py', '--no-update', '--no-api']; join.main()")
                 result = subprocess.run([sys.executable, "-c", script, str(self.home)], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)

@@ -396,7 +396,7 @@ def _waitlist_request(method: str, suffix: str = "", body: dict | None = None) -
         answer = http_json(method, WAITLIST_URL + suffix, body, timeout=15, client=False)
     except urllib.error.HTTPError as error:
         if error.code == 403:
-            raise WaitlistError("The first release is for Adelaide. Check your local connection if you’re nearby.") from None
+            raise WaitlistError("Couldn’t confirm your launch area. Check your local connection and try again.") from None
         raise WaitlistError("The waitlist is temporarily unavailable. Try `common waitlist join` again shortly.") from None
     except (OSError, ValueError, urllib.error.URLError):
         raise WaitlistError("Couldn’t reach the waitlist. Your installation is kept; try again when you’re online.") from None
@@ -406,7 +406,14 @@ def _waitlist_request(method: str, suffix: str = "", body: dict | None = None) -
 
 
 def _waitlist_status() -> dict:
-    status = _waitlist_request("GET")
+    region = _waitlist_state().get("region", "adelaide" if _waitlist_enrolled() else None)
+    suffix = "?area=" + urllib.parse.quote(region, safe="") if isinstance(region, str) and re.fullmatch(r"adelaide|country-[a-z]{2}|us-[a-z]{2}", region) else ""
+    identity = INSTALL_DIR / "waitlist-installation-id"
+    if identity.exists():
+        installation_id = identity.read_text(encoding="utf-8-sig").strip()
+        if re.fullmatch(r"[a-f0-9]{32}", installation_id):
+            suffix += ("&" if suffix else "?") + "installationId=" + installation_id
+    status = _waitlist_request("GET", suffix)
     count = status.get("installations")
     if (type(count) is not int or count < 0 or status.get("target") != WAITLIST_TARGET
             or type(status.get("open")) is not bool or status["open"] != (count >= WAITLIST_TARGET)):
@@ -438,27 +445,28 @@ def _register_waitlist(ticket: str | None = None) -> dict:
         raise WaitlistError("Your installation could not be counted. Try `common waitlist join` again.")
     # Use the validated status endpoint rather than trusting an arbitrary POST
     # response to unlock the network. Never save the one-use ticket.
-    _save_waitlist_state(registered=True)
+    _save_waitlist_state(registered=True, region=result.get("region", "adelaide"), area=result.get("area", "Adelaide"))
     return _waitlist_status()
 
 
 def _print_waitlist_welcome(status: dict, as_json: bool = False) -> None:
     remaining = max(0, WAITLIST_TARGET - status["installations"])
+    area = status.get("area", "Adelaide")
     message = (
-        "You've joined the waitlist for Adelaide! Once we reach 40 people, the network will be open for usage. "
-        f"We only need {remaining} more users until we can open the network in Adelaide. "
+        f"You've joined the waitlist for {area}! Once we reach 40 people, the network will be open for usage. "
+        f"We only need {remaining} more users until we can open the network in {area}. "
         "Please make sure to install common on any other devices, and get your friends, family and co-workers "
         "to contribute to AI for the people. Let's reopen the commons, together."
     )
     if as_json:
-        print(json.dumps({"waitlist": "adelaide", "joined": True, "installations": status["installations"],
+        print(json.dumps({"waitlist": status.get("region", "adelaide"), "area": area, "registered": True, "joined": True, "installations": status["installations"],
                           "target": WAITLIST_TARGET, "remaining": remaining, "open": status["open"],
                           "message": message}))
     else:
         print(message)
 
 
-def _waitlist_join_ready(as_json: bool = False) -> bool:
+def _waitlist_join_ready(as_json: bool = False, *, defer_launch: bool = False) -> bool:
     """Normal join enrols eligible Adelaide installations without a second command."""
     if not _waitlist_enrolled():
         try:
@@ -471,29 +479,30 @@ def _waitlist_join_ready(as_json: bool = False) -> bool:
                 print(str(error), file=sys.stderr)
             return False
         if status.get("eligible") is not True:
-            return True
+            message = "Couldn’t determine your launch area. Connect locally and run common join again."
+            print(json.dumps({"error": message}) if as_json else message)
+            return False
         try:
             status = _register_waitlist()
             _print_waitlist_welcome(status, as_json)
-            if status["open"]:
-                return True
-            return False
+            return defer_launch or status["open"]
         except (WaitlistError, OSError) as error:
             if as_json:
                 print(json.dumps({"waitlist": "adelaide", "error": str(error)}))
             else:
                 print(str(error), file=sys.stderr)
             return False
-    return _waitlist_ready(as_json)
+    # Install the persistent service now; its worker waits before loading models.
+    return True if defer_launch else _waitlist_ready(as_json)
 
 
 def _print_waitlist(status: dict, as_json: bool = False) -> None:
-    result = {"waitlist": "adelaide", "registered": _waitlist_state().get("registered", False),
+    result = {"waitlist": status.get("region", "adelaide"), "area": status.get("area", "Adelaide"), "registered": status.get("registered", _waitlist_state().get("registered", False)),
               "installations": status["installations"], "target": WAITLIST_TARGET, "open": status["open"]}
     if as_json:
         print(json.dumps(result))
         return
-    print(paper("Adelaide Waitlist", bold=True))
+    print(paper(f"{result['area']} Waitlist", bold=True))
     print(f"  {result['installations']} / {WAITLIST_TARGET} installations")
     print(dim("  The network is open. Run `common join`." if result["open"]
               else "  Installed and waiting. The network opens at 40."))
@@ -2955,7 +2964,7 @@ def _write_bytes_safely(path: Path, data: bytes) -> None:
 
 def cmd_join_or_serve(verb: str, gateway: str, args: argparse.Namespace, extra_model: str | None = None) -> None:
     utility_flags = {"--check", "--controls", "--remove-permanent", "--help", "-h", "--list-catalogue"}
-    if not utility_flags.intersection(args.rest or []) and not _waitlist_join_ready(getattr(args, "json", False)):
+    if not utility_flags.intersection(args.rest or []) and not _waitlist_join_ready(getattr(args, "json", False), defer_launch=True):
         raise SystemExit(2)
     join_py = INSTALL_DIR / "join.py"
     checkout_join = Path(__file__).resolve().parent.parent / "join" / "join.py"

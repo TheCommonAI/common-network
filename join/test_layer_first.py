@@ -127,6 +127,7 @@ HARNESS = textwrap.dedent('''
     import json, sys
     sys.path.insert(0, {here!r})
     import join
+    join.wait_for_waitlist_launch = lambda: None
     calls = []
     join.layer_network_supported = lambda: {supported}
     join.announce_layer_first = lambda *a, **k: calls.append("notice")

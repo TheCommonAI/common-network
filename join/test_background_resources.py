@@ -18,6 +18,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import join
 
+# These tests exercise service arguments/resources; launch waiting has its own suite.
+_gate_patch = mock.patch.object(join, "wait_for_waitlist_launch", return_value=None)
+def setUpModule():
+    _gate_patch.start()
+def tearDownModule():
+    _gate_patch.stop()
+
 NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 
