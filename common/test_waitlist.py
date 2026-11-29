@@ -31,6 +31,19 @@ class NativeWaitlist(unittest.TestCase):
     def enrolled(self):
         (self.home / 'waitlist-installation-id').write_text('a' * 32)
 
+    def test_normal_join_automatically_enrols_adelaide(self):
+        def register():
+            self.enrolled()
+            return status(1)
+        with mock.patch.object(common, '_waitlist_status', return_value=status(1)), mock.patch.object(common, '_register_waitlist', side_effect=register) as enrol, contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(common._waitlist_join_ready())
+        enrol.assert_called_once()
+
+    def test_normal_join_outside_adelaide_does_not_enrol(self):
+        with mock.patch.object(common, '_waitlist_status', return_value={**status(), 'eligible': False}), mock.patch.object(common, '_register_waitlist') as enrol:
+            self.assertTrue(common._waitlist_join_ready())
+        enrol.assert_not_called()
+
     def test_registers_once_with_stable_id_and_never_saves_ticket(self):
         ticket = 'b' * 64
         bodies = []

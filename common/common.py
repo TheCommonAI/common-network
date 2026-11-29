@@ -442,6 +442,31 @@ def _register_waitlist(ticket: str | None = None) -> dict:
     return _waitlist_status()
 
 
+def _waitlist_join_ready(as_json: bool = False) -> bool:
+    """Normal join enrols eligible Adelaide installations without a second command."""
+    if not _waitlist_enrolled():
+        try:
+            status = _waitlist_status()
+        except WaitlistError as error:
+            # An unknown location must not accidentally bypass the Adelaide launch.
+            if as_json:
+                print(json.dumps({"waitlist": "adelaide", "error": str(error)}))
+            else:
+                print(str(error), file=sys.stderr)
+            return False
+        if status.get("eligible") is not True:
+            return True
+        try:
+            _register_waitlist()
+        except (WaitlistError, OSError) as error:
+            if as_json:
+                print(json.dumps({"waitlist": "adelaide", "error": str(error)}))
+            else:
+                print(str(error), file=sys.stderr)
+            return False
+    return _waitlist_ready(as_json)
+
+
 def _print_waitlist(status: dict, as_json: bool = False) -> None:
     result = {"waitlist": "adelaide", "registered": _waitlist_state().get("registered", False),
               "installations": status["installations"], "target": WAITLIST_TARGET, "open": status["open"]}
@@ -2907,7 +2932,7 @@ def _write_bytes_safely(path: Path, data: bytes) -> None:
 
 def cmd_join_or_serve(verb: str, gateway: str, args: argparse.Namespace, extra_model: str | None = None) -> None:
     utility_flags = {"--check", "--controls", "--remove-permanent", "--help", "-h", "--list-catalogue"}
-    if not utility_flags.intersection(args.rest or []) and not _waitlist_ready(getattr(args, "json", False)):
+    if not utility_flags.intersection(args.rest or []) and not _waitlist_join_ready(getattr(args, "json", False)):
         raise SystemExit(2)
     join_py = INSTALL_DIR / "join.py"
     checkout_join = Path(__file__).resolve().parent.parent / "join" / "join.py"

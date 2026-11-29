@@ -17,8 +17,8 @@ common waitlist --watch    # check every 15 seconds until 40 installations
 ```
 
 Registration is limited to the Adelaide launch area by the server's connection
-location. Ordinary installations outside this flow are not automatically enrolled,
-and existing CLI users are unchanged. No email or GPS permission is requested.
+location. Normal `common join` automatically enrols an eligible Adelaide installation.
+Users outside Adelaide continue through the normal join flow. No email or GPS permission is requested.
 
 For enrolled installations, `common join`, `common serve`, network chat, and the
 interactive session stay on the waitlist before 40 installations. No model download
