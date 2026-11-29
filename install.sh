@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the Common Network CLI tools (macOS / Linux).
-# The Common Network (v0.5 Beta).
+# The Common Network (v0.5.1 Beta).
 #
 #   curl -fsSL https://commonai.com.au/install.sh | sh
 #
@@ -18,7 +18,7 @@ INSTALL_DIR="$HOME/.common-network"
 BIN_DIR="$INSTALL_DIR/bin"
 RAW="https://raw.githubusercontent.com/$REPO/main"
 
-echo "Installing the Common Network (v0.5 Beta)..."
+echo "Installing the Common Network (v0.5.1 Beta)..."
 mkdir -p "$BIN_DIR"
 
 OS="$(uname -s)"
@@ -177,7 +177,7 @@ if [ -n "$SHELL_RC" ] && ! grep -qs "$BIN_DIR" "$SHELL_RC" 2>/dev/null; then
 fi
 
 echo ""
-echo "Common v0.5 Beta is installed. Open a new terminal, then run:"
+echo "Common v0.5.1 Beta is installed. Open a new terminal, then run:"
 echo ""
 echo "    common join --check  # can this machine join? checks only"
 if [ "$JOIN_INSTALLED" = "1" ]; then
@@ -196,4 +196,12 @@ echo "(common-chat / common-join still work if you already use those names)"
 echo ""
 if [ "${ADDED_TO_RC:-0}" = "1" ]; then
   echo "(Restart your terminal first, or run: export PATH=\"$BIN_DIR:\$PATH\")"
+fi
+
+# Waitlist installers supply a one-use ticket only after this setup completes.
+# Ordinary installs do not enrol or change the behaviour of existing users.
+if [ -n "${COMMON_WAITLIST_TICKET:-}" ]; then
+  if ! "$BIN_DIR/common" --no-update waitlist join; then
+    echo "Common is installed, but registration needs a retry: common waitlist join"
+  fi
 fi

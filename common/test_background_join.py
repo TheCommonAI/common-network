@@ -10,6 +10,12 @@ import common
 
 
 class BackgroundJoin(unittest.TestCase):
+    def setUp(self):
+        # Launch permission is covered in test_waitlist; these tests inspect argv.
+        gate = mock.patch.object(common, "_waitlist_join_ready", return_value=True)
+        gate.start()
+        self.addCleanup(gate.stop)
+
     def command(self, rest=(), *, verb="join", model=None):
         args = argparse.Namespace(no_update=True, auto=False, model=model, region=None, rest=list(rest))
         with mock.patch.object(common, "_exec") as execute:
