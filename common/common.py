@@ -442,6 +442,22 @@ def _register_waitlist(ticket: str | None = None) -> dict:
     return _waitlist_status()
 
 
+def _print_waitlist_welcome(status: dict, as_json: bool = False) -> None:
+    remaining = max(0, WAITLIST_TARGET - status["installations"])
+    message = (
+        "You've joined the waitlist for Adelaide! Once we reach 40 people, the network will be open for usage. "
+        f"We only need {remaining} more users until we can open the network in Adelaide. "
+        "Please make sure to install common on any other devices, and get your friends, family and co-workers "
+        "to contribute to AI for the people. Let's reopen the commons, together."
+    )
+    if as_json:
+        print(json.dumps({"waitlist": "adelaide", "joined": True, "installations": status["installations"],
+                          "target": WAITLIST_TARGET, "remaining": remaining, "open": status["open"],
+                          "message": message}))
+    else:
+        print(message)
+
+
 def _waitlist_join_ready(as_json: bool = False) -> bool:
     """Normal join enrols eligible Adelaide installations without a second command."""
     if not _waitlist_enrolled():
@@ -457,7 +473,11 @@ def _waitlist_join_ready(as_json: bool = False) -> bool:
         if status.get("eligible") is not True:
             return True
         try:
-            _register_waitlist()
+            status = _register_waitlist()
+            _print_waitlist_welcome(status, as_json)
+            if status["open"]:
+                return True
+            return False
         except (WaitlistError, OSError) as error:
             if as_json:
                 print(json.dumps({"waitlist": "adelaide", "error": str(error)}))
@@ -506,9 +526,12 @@ def cmd_waitlist(rest: list[str], as_json: bool = False) -> None:
     parser.add_argument("--json", action="store_true")
     options = parser.parse_args(rest)
     try:
-        status = (_register_waitlist(os.environ.pop("COMMON_WAITLIST_TICKET", None))
-                  if options.action == "join" else _waitlist_status())
-        _print_waitlist(status, as_json or options.json)
+        if options.action == "join":
+            status = _register_waitlist(os.environ.pop("COMMON_WAITLIST_TICKET", None))
+            _print_waitlist_welcome(status, as_json or options.json)
+        else:
+            status = _waitlist_status()
+            _print_waitlist(status, as_json or options.json)
         while options.watch and not status["open"]:
             time.sleep(15)
             status = _waitlist_status()
