@@ -197,3 +197,11 @@ echo ""
 if [ "${ADDED_TO_RC:-0}" = "1" ]; then
   echo "(Restart your terminal first, or run: export PATH=\"$BIN_DIR:\$PATH\")"
 fi
+
+# Waitlist installers supply a one-use ticket only after this setup completes.
+# Ordinary installs do not enrol or change the behaviour of existing users.
+if [ -n "${COMMON_WAITLIST_TICKET:-}" ]; then
+  if ! "$BIN_DIR/common" --no-update waitlist join; then
+    echo "Common is installed, but registration needs a retry: common waitlist join"
+  fi
+fi

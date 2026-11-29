@@ -163,3 +163,11 @@ if ($joinInstalled) {
     Write-Host "     other peers reach this machine through a Cloudflare tunnel.)"
 }
 Write-Host ""
+
+# A one-use Adelaide ticket is supplied by the website waitlist installer.
+if ($env:COMMON_WAITLIST_TICKET) {
+    & $PythonExe -u "$InstallDir\common.py" --no-update waitlist join
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Common is installed, but registration needs a retry: common waitlist join"
+    }
+}
