@@ -2,7 +2,7 @@
 
 ![Common.](assets/common-banner.png)
 
-**v0.5.1 Beta** · [Release notes](RELEASE-v0.5.md)
+**v0.5.2 Beta** · [Release notes](RELEASE-v0.5.2.md)
 
 Common is an open, peer-to-peer network for running a language model across multiple computers. Instead of requiring every machine to hold the whole model, each participating peer downloads and serves a window of consecutive model layers. A request is processed by routing it through peers that collectively cover the model.
 
@@ -50,6 +50,8 @@ common status
 ```
 
 The local OpenAI-compatible API is available at `http://127.0.0.1:11440/v1` while the node is running. Any OpenAI-compatible client can use that endpoint.
+
+The same server hosts a chat page at `http://127.0.0.1:11440/` (loopback browsers only) that renders **artifacts**: charts, tables, forms, calculators, dashboards, diagrams, documents and small interactive pages the model writes alongside its prose. Any API client can opt in by sending `"artifacts": true` with a chat request — completed artifacts arrive as `{"artifact": ...}` stream deltas, or in `message.artifacts` on batch replies, schema-validated and sandboxed so model output can never reach the network, your files, or the host page. `common ask` and `common-chat` notice artifacts from the terminal. `COMMONNET_ARTIFACTS=0` (or `--no-artifacts`) turns the feature and the page off. See [docs/artifacts.md](docs/artifacts.md).
 
 Nanbeige can search automatically in its default chat mode. Try `common ask "Search the web for the latest Python release and link the release notes."` The local chat API sends the model's search query to DuckDuckGo and gives Nanbeige up to four result snippets to answer from. It needs internet access and uses no API key. To turn search off, send `"web_search": false` in the API request or set `COMMONNET_WEB_SEARCH=0` in the chat service environment.
 
@@ -223,6 +225,7 @@ Useful starting points:
 
 - [Layer network guide](docs/layer-network.md)
 - [Network design contract](docs/network-contract.md)
+- [Artifacts](docs/artifacts.md)
 - [Token-ID chain](docs/token-id-chain.md)
 - [Bonsai model manifests](docs/bonsai-networks.md)
 - [Security notes](SECURITY.md)

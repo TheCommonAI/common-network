@@ -2,7 +2,7 @@
 
 Start with **layer-network.md**. It describes how the network works today and how to use it.
 
-The product version is **v0.5.1 Beta**. User-facing scripts (`common`, `join`, `chat`) and the
+The product version is **v0.5.2 Beta**. User-facing scripts (`common`, `join`, `chat`) and the
 installers all report that same number.
 
 ## Using the network
@@ -18,6 +18,7 @@ installers all report that same number.
 - [flash-drafter.md](flash-drafter.md): speculative decoding, where a small local model drafts tokens for the network to check.
 - [network-contract.md](network-contract.md): the design contract for the layer network (manifest, records, gossip, placement).
 - [direct-mode.md](direct-mode.md): how `--direct` publishes a TLS address and finds peers through a DHT.
+- [artifacts.md](artifacts.md): how models reply with interactive charts, tables, calculators and pages, and why the format is a fenced block.
 
 ## Testing and measuring
 

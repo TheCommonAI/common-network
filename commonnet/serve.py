@@ -31,11 +31,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from commonnet.fallback import FallbackUnavailable
 from commonnet import web_search
+from commonnet import artifacts as artifact_mod
+from commonnet import chatui
 
 DEFAULT_PORT = 11440
 MAX_BODY_BYTES = 1 << 20
 DEFAULT_MAX_TOKENS = 256
 HARD_MAX_TOKENS = 4096
+# A request that asks for artifacts ({"artifacts": true}) gets the whole remaining budget
+# by default: a cut-off artifact is always invalid, so the 256-token chat default would
+# turn most artifact attempts into parse errors. Explicit max_tokens still wins.
+DEFAULT_ARTIFACT_MAX_TOKENS = HARD_MAX_TOKENS
 DEFAULT_TEMPERATURE = 0.7   # a request with no "temperature" is sampled, so it never speculates; `common ask` sends 0
 DEFAULT_DRAFT = "mlx-community/Qwen3-0.6B-4bit"
 TORCH_DRAFT = "Qwen/Qwen3-0.6B"
@@ -67,6 +73,14 @@ CHAIN_CAPABILITY = "chain_v1"   # a hop that can verify drafts (chain_step with 
 def draft_enabled() -> bool:
     """COMMONNET_DRAFT=0 (or false/off/no) turns the default-on drafter off."""
     return os.environ.get("COMMONNET_DRAFT", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def artifacts_enabled(environ=None) -> bool:
+    """Artifact generation is available unless COMMONNET_ARTIFACTS=0 (the --no-artifacts flag
+    is applied by main() on top of this). Per request, the client still has to opt in with
+    {"artifacts": true}; a plain OpenAI client sees a plain server."""
+    env = os.environ if environ is None else environ
+    return env.get("COMMONNET_ARTIFACTS", "1").strip().lower() not in ("0", "false", "off", "no")
 DEFAULT_MAX_CONTEXT = 8192
 STOP_TOKENS = ("<|im_end|>", "<|endoftext|>")
 
@@ -136,13 +150,17 @@ def parse_request(body: dict) -> dict:
         return kind(value)
 
     max_tokens = number("max_tokens", None, 1, HARD_MAX_TOKENS, int)
+    want_artifacts = body.get("artifacts", False)
+    if not isinstance(want_artifacts, bool):
+        raise ApiError(400, "artifacts must be a boolean")
     if max_tokens is None:
-        max_tokens = number("max_completion_tokens", DEFAULT_MAX_TOKENS, 1, HARD_MAX_TOKENS, int)
+        default_max = DEFAULT_ARTIFACT_MAX_TOKENS if want_artifacts else DEFAULT_MAX_TOKENS
+        max_tokens = number("max_completion_tokens", default_max, 1, HARD_MAX_TOKENS, int)
     search_enabled = body.get("web_search", True)
     if not isinstance(search_enabled, bool):
         raise ApiError(400, "web_search must be a boolean")
     return {"messages": clean, "max_tokens": max_tokens,
-            "web_search": search_enabled,
+            "web_search": search_enabled, "artifacts": want_artifacts,
             "temperature": number("temperature", DEFAULT_TEMPERATURE, 0.0, 2.0),
             "top_p": number("top_p", 1.0, 0.0001, 1.0), "seed": number("seed", None, 0, 2 ** 63 - 1, int),
             "stream": bool(body.get("stream", False)),
@@ -522,7 +540,7 @@ def _classify(error: Exception) -> ApiError:
     return ApiError(500, f"{type(error).__name__}: {error}", "server_error")
 
 
-def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=None):
+def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=None, allow_artifacts: bool = True):
     class Handler(BaseHTTPRequestHandler):
         server_version = "commonnet-serve/0.1"
         disable_nagle_algorithm = True   # stream each token to the reader as soon as it is written
@@ -539,6 +557,28 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
             self.end_headers()
             self.wfile.write(body)
 
+        def _local_browser(self) -> bool:
+            """The chat page is for this machine only: a DNS-rebinding browser arriving with a
+            foreign Host gets nothing. The API endpoints keep no such check -- OpenAI clients
+            send their own Host headers and must not break."""
+            host = self.headers.get("Host") or ""
+            name = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.split(":", 1)[0]
+            return name.lower() in ("127.0.0.1", "localhost", "::1")
+
+        def _page(self, status: int, html: str) -> None:
+            body = html.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # The page talks to this server only and never embeds child frames.
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                             "connect-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             path = self.path.split("?", 1)[0]
             if path in ("/v1/models", "/models"):
@@ -547,6 +587,18 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
             elif path == "/health":
                 try:
                     self._json(200, backend.health())
+                except Exception as e:
+                    err = _classify(e)
+                    self._json(err.status, err.body())
+            elif path in ("/", "/chat"):
+                if not allow_artifacts:
+                    self._json(404, ApiError(404, f"no endpoint {path}", "not_found").body())
+                    return
+                if not self._local_browser():
+                    self._json(403, ApiError(403, "the chat page only answers local browsers", "forbidden").body())
+                    return
+                try:
+                    self._page(200, chatui.page({"model": backend.model_name, "artifacts": allow_artifacts}))
                 except Exception as e:
                     err = _classify(e)
                     self._json(err.status, err.body())
@@ -570,6 +622,10 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
                 if not isinstance(body, dict):
                     raise ApiError(400, "body must be a JSON object")
                 req = parse_request(body)
+                if req["artifacts"] and not allow_artifacts:
+                    raise ApiError(400, "artifact generation is disabled on this server "
+                                        "(started with --no-artifacts or COMMONNET_ARTIFACTS=0)",
+                                   code="artifacts_disabled")
             except Exception as e:
                 err = _classify(e)
                 self._json(err.status, err.body())
@@ -600,6 +656,9 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
                     prompt_ids, max_tokens, req["temperature"], req["top_p"], req["seed"])))
 
             try:
+                if req["artifacts"]:
+                    messages = artifact_mod.with_instructions(messages)
+                    req = {**req, "messages": messages}
                 if allow_search:
                     prompt_ids = self._encode(web_search.with_instructions(messages, web_search.SEARCH_INSTRUCTIONS),
                                               {**template_kwargs, "tools": [web_search.TOOL], "tool_call_format": "xml"})
@@ -711,10 +770,16 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
                 self._json(err.status, err.body())
                 return
             usage["completion_tokens"] += count
+            message = {"role": "assistant", "content": "".join(pieces)}
+            if req["artifacts"]:
+                prose, found, errors = artifact_mod.extract(message["content"])
+                message["content"] = prose
+                message["artifacts"] = found
+                message["artifact_errors"] = errors
             self._json(200, {
                 "id": "chatcmpl-" + uuid.uuid4().hex[:24], "object": "chat.completion", "created": int(time.time()),
                 "model": model,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(pieces)},
+                "choices": [{"index": 0, "message": message,
                              "finish_reason": self._finish(count, req, False)}],
                 "usage": {**usage, "total_tokens": sum(usage.values())}})
 
@@ -737,21 +802,57 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
             self.end_headers()
             self.close_connection = True
             text, count = TextStream(backend.tokenizer), 0
+            # Opted-in clients get artifact blocks separated from prose as they complete:
+            # {"content": "..."} deltas stay prose-only, valid blocks arrive once as
+            # {"artifact": {...}}, and rejected blocks as {"artifact_error": {...}}. A token
+            # at a time prose is coalesced on line boundaries, so the artifact it introduces
+            # always lands right after the words that lead into it.
+            parser = artifact_mod.ArtifactParser() if req["artifacts"] else None
+            pending = ""
+
+            def flush_text() -> None:
+                nonlocal pending
+                if pending:
+                    send(chunk({"content": pending}))
+                    pending = ""
+
+            def emit(events) -> None:
+                nonlocal pending
+                for kind, payload in events:
+                    if kind == "text":
+                        pending += payload
+                        if pending.endswith("\n") or len(pending) >= 256:
+                            flush_text()
+                    else:
+                        flush_text()
+                        send(chunk({kind: payload}))
+
             try:
                 send(chunk({"role": "assistant", "content": ""}))
                 for token_id in tokens:
                     count += 1
                     piece = text.push(token_id)
-                    if piece:
+                    if not piece:
+                        continue
+                    if parser is None:
                         send(chunk({"content": piece}))
+                    else:
+                        emit(parser.feed(piece))
                 tail = text.flush()
                 if tail:
-                    send(chunk({"content": tail}))
+                    if parser is None:
+                        send(chunk({"content": tail}))
+                    else:
+                        emit(parser.feed(tail))
+                if parser is not None:
+                    emit(parser.finish())
+                    flush_text()
                 send(chunk({}, self._finish(count, req, False)))
             except (BrokenPipeError, ConnectionResetError):
                 return
             except Exception as e:
                 try:
+                    flush_text()            # what the caller got so far stays in order
                     send(_classify(e).body())
                 except OSError:
                     return
@@ -763,8 +864,11 @@ def make_handler(backend, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=Non
     return Handler
 
 
-def make_server(backend, port: int = DEFAULT_PORT, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=None) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(backend, max_context=max_context, metrics=metrics))
+def make_server(backend, port: int = DEFAULT_PORT, *, max_context: int = DEFAULT_MAX_CONTEXT, metrics=None,
+                allow_artifacts: bool = True) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", port),
+                                 make_handler(backend, max_context=max_context, metrics=metrics,
+                                              allow_artifacts=allow_artifacts))
     server.daemon_threads = True
     return server
 
@@ -787,6 +891,9 @@ def main(argv=None) -> int:
     p.add_argument("--no-draft", action="store_true", help="turn off the default-on speculative decoding (same as COMMONNET_DRAFT=0)")
     p.add_argument("--draft-k", type=int, default=4, help="tokens drafted per round (default 4; shrinks when acceptance is low)")
     p.add_argument("--max-context", type=int, default=DEFAULT_MAX_CONTEXT)
+    p.add_argument("--no-artifacts", action="store_true",
+                   help="turn off artifact generation (same as COMMONNET_ARTIFACTS=0): requests with "
+                        "\"artifacts\": true are rejected and the chat page at / is not served")
     p.add_argument("--lan", action="store_true", help="find the nodes on this LAN by multicast and use them (no seed, no tunnel)")
     p.add_argument("--lan-ip", metavar="IP", help="with --lan: the LAN address to listen on (default: detected)")
     p.add_argument("--cache-dir", help="where to remember peer addresses between runs")
@@ -802,10 +909,13 @@ def main(argv=None) -> int:
     except NetworkUnreachable as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    server = make_server(backend, args.port, max_context=args.max_context)
+    allow_artifacts = artifacts_enabled() and not args.no_artifacts
+    server = make_server(backend, args.port, max_context=args.max_context, allow_artifacts=allow_artifacts)
     if args.draft or backend.auto_draft:
         print(f"speculative decoding: {backend.draft_note}", flush=True)
     print(f"serving {backend.model_name} from the network on http://127.0.0.1:{args.port}/v1", flush=True)
+    if allow_artifacts:
+        print(f"chat with artifact rendering is at http://127.0.0.1:{args.port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

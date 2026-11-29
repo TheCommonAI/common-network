@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """COMMON. — the commons, belonging to everyone and no one.
 
-The Common Network (v0.5.1 Beta).
+The Common Network (v0.5.2 Beta).
 
 Copyright (C) 2026 Common AI Inc. Licensed under AGPL-3.0; see LICENSE at
 https://github.com/TheCommonAI/common-network. This program comes with
@@ -95,7 +95,7 @@ except ImportError:  # pragma: no cover - Windows
 # This CLI only reads it.
 IDENTITY_PATH = Path.home() / ".common-network" / "identity.json"
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 RELEASE = "The Common Network"
 DEFAULT_GATEWAY = "https://gateway-production-b820.up.railway.app"
 REPO = "TheCommonAI/common-network"
@@ -1780,6 +1780,10 @@ def _ask_layers(question: str, model: str | None, as_json: bool, quiet: bool, ve
             sys.exit(1)
 
     body = {"model": model or "auto", "messages": [{"role": "user", "content": question}], "stream": True,
+            # Opt in to artifacts: the server separates blocks from prose, so content deltas stay
+            # fence-free and completed artifacts arrive as {"artifact": ...} deltas. A node old
+            # enough not to know the flag simply ignores it, and the model is never instructed.
+            "artifacts": True,
             # Greedy by default: same answer every time, and it lets the node use speculative decoding (greedy only).
             # --temperature N (N > 0) samples instead.
             "temperature": 0 if temperature is None else temperature}
@@ -1833,15 +1837,35 @@ def _ask_layers(question: str, model: str | None, as_json: bool, quiet: bool, ve
                 print(red("✗ the answer stream failed."), file=sys.stderr)
                 print(comment(str((chunk["error"] or {}).get("message") or chunk["error"])), file=sys.stderr)
                 sys.exit(1)
-            delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
-            if delta:
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+            piece = delta.get("content")
+            if piece:
                 if ttft_ms is None:
                     ttft_ms = int((time.monotonic() - start) * 1000)
                 if as_json:
-                    print(json.dumps({"delta": delta}), flush=True)
+                    print(json.dumps({"delta": piece}), flush=True)
                 else:
-                    print(paper(delta), end="", flush=True)
-                full.append(delta)
+                    print(paper(piece), end="", flush=True)
+                full.append(piece)
+            art = delta.get("artifact")
+            if isinstance(art, dict):
+                if as_json:
+                    print(json.dumps({"artifact": art}), flush=True)
+                else:
+                    title = str(art.get("title") or art.get("id") or "untitled")
+                    print(f"\n{GLYPH_DONE} {paper('artifact: “' + title + '”')} "
+                          + dim(f"({art.get('type')}) — renders in the chat page at {base}/"))
+                # Re-fenced into the recorded answer so the stash shows what the model built.
+                full.append(f"\n\n```common-artifact\n{json.dumps(art)}\n```\n")
+            art_err = delta.get("artifact_error")
+            if isinstance(art_err, dict):
+                why = "; ".join(str(e) for e in art_err.get("errors") or []) or "unknown error"
+                if as_json:
+                    print(json.dumps({"artifact_error": art_err}), flush=True)
+                elif not quiet:
+                    print(f"\n{GLYPH_FAILED} {red('an artifact the network built did not validate')}"
+                          + dim(f" ({why}); nothing was rendered."), file=sys.stderr)
+                full.append(f"\n(the network produced an artifact here that did not validate: {why})\n")
     if not stream_done:
         print(red("✗ the answer stream ended before it was complete."), file=sys.stderr)
         print(comment("a peer may have dropped out mid-answer; retry the question."), file=sys.stderr)

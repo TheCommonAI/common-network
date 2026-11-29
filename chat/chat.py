@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Chat with the Common Network from your terminal.
 
-The Common Network (v0.5.1 Beta).
+The Common Network (v0.5.2 Beta).
 
 Copyright (C) 2026 Common AI Inc. Licensed under AGPL-3.0; see LICENSE at
 https://github.com/TheCommonAI/common-network. This program comes with
@@ -31,7 +31,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 RELEASE = "The Common Network"
 DEFAULT_GATEWAY = "https://gateway-production-b820.up.railway.app"
 REPO = "TheCommonAI/common-network"
@@ -373,9 +373,18 @@ def _no_peer_message(status: dict | None) -> str:
 
 
 def stream_chat_layers(messages: list[dict]) -> Turn:
+    """Streams a turn from the local node, opting in to artifacts.
+
+    The server separates artifact blocks from prose (see commonnet/artifacts.py), so content
+    deltas here are always fence-free text. A completed artifact arrives as one {"artifact": ...}
+    delta: announced on its own line, then re-fenced into the turn's text so the conversation
+    history (and the model, next turn) still sees exactly what was built. A block that failed
+    validation arrives as {"artifact_error": ...} and goes into history the same way the chat
+    page notes it, so the model can repair it on the next turn."""
     status = _read_status()
-    body = {"model": "auto", "messages": messages, "stream": True}
-    req = urllib.request.Request(_layer_base(status) + "/v1/chat/completions", data=json.dumps(body).encode(),
+    base = _layer_base(status)
+    body = {"model": "auto", "messages": messages, "stream": True, "artifacts": True}
+    req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     start = time.monotonic()
@@ -390,7 +399,7 @@ def stream_chat_layers(messages: list[dict]) -> Turn:
         raise RuntimeError(f"{e.code}: {detail}")
     except (urllib.error.URLError, OSError):
         raise RuntimeError(_no_peer_message(status))
-    full = []
+    full = []          # everything that goes into history, text and artifact fences in order
     ttft_ms: int | None = None
     done = False
     with resp:
@@ -408,12 +417,25 @@ def stream_chat_layers(messages: list[dict]) -> Turn:
                 continue
             if chunk.get("error"):
                 raise RuntimeError(str((chunk["error"] or {}).get("message") or chunk["error"]))
-            delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
-            if delta:
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+            piece = delta.get("content")
+            if piece:
                 if ttft_ms is None:
                     ttft_ms = int((time.monotonic() - start) * 1000)
-                print(paper(delta), end="", flush=True)
-                full.append(delta)
+                print(paper(piece), end="", flush=True)
+                full.append(piece)
+            art = delta.get("artifact")
+            if isinstance(art, dict):
+                title = str(art.get("title") or art.get("id") or "untitled")
+                print(f"\n{GLYPH_DONE} {paper('artifact: “' + title + '”', bold=True)} "
+                      + dim(f"({art.get('type')}) — renders in the chat page at {base}/"))
+                full.append(f"\n\n```common-artifact\n{json.dumps(art)}\n```\n")
+            err = delta.get("artifact_error")
+            if isinstance(err, dict):
+                why = "; ".join(str(e) for e in err.get("errors") or []) or "unknown error"
+                print(f"\n{GLYPH_FAILED} {red('an artifact the network built did not validate')} "
+                      + dim(f"({why}); nothing was rendered. Ask for it again to retry."), file=sys.stderr)
+                full.append(f"\n(the network produced an artifact here that did not validate: {why})\n")
     print()
     if not done:
         raise RuntimeError("the answer stream ended before it was complete; a peer may have dropped out. Retry the question.")
