@@ -82,6 +82,15 @@ class Manifest:
         limit = self.model.get("max_window_layers")
         if limit is not None and (type(limit) is not int or limit < max(b - a for a, b in self.stages())):
             raise ManifestError("model.max_window_layers must be an integer large enough for every stage")
+        per_backend = self.model.get("backend_boundaries", {})
+        if not isinstance(per_backend, dict):
+            raise ManifestError("model.backend_boundaries must be an object")
+        for backend, points in per_backend.items():
+            if (not isinstance(backend, str) or not isinstance(points, list) or len(points) < 2
+                    or any(type(x) is not int or x not in b for x in points)
+                    or points[0] != 0 or points[-1] != layers
+                    or any(y <= x for x, y in zip(points, points[1:]))):
+                raise ManifestError("backend boundaries must be increasing model boundaries from 0 to num_layers")
         for backend, cost in self.io_gib.items():
             if (not isinstance(backend, str) or not backend or type(cost) not in (int, float)
                     or not math.isfinite(cost) or cost < 0):
@@ -117,9 +126,17 @@ class Manifest:
     def is_window(self, a: int, b: int) -> bool:
         return a in self.boundaries and b in self.boundaries and a < b
 
+    def boundaries_for(self, backend: str) -> tuple[int, ...]:
+        return tuple(self.model.get("backend_boundaries", {}).get(backend, self.boundaries))
+
+    def minimum_window_gib(self, backend: str) -> float:
+        points = self.boundaries_for(backend)
+        return min(self.window_gib(a, b, backend) for a, b in zip(points, points[1:]))
+
     def windows_fitting(self, gib: float, backend: str) -> list[tuple[int, int]]:
         """Every boundary-aligned window whose weights fit in `gib`, longest first."""
-        out = [(a, b) for i, a in enumerate(self.boundaries) for b in self.boundaries[i + 1:]
+        points = self.boundaries_for(backend)
+        out = [(a, b) for i, a in enumerate(points) for b in points[i + 1:]
                if self.window_gib(a, b, backend) <= gib
                and b - a <= self.model.get("max_window_layers", self.num_layers)]
         out.sort(key=lambda w: (-(w[1] - w[0]), w[0]))

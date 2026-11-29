@@ -224,7 +224,7 @@ def choose_cpu_dtype(manifest, hw: "Hardware", fast_bf16: bool) -> tuple[str, "H
     """
     if fast_bf16:
         return "bfloat16", hw
-    smallest = min(manifest.window_gib(a, b, "cpu") for a, b in manifest.stages())
+    smallest = manifest.minimum_window_gib("cpu")
     half = round(hw.gib / 2, 2)
     if half >= smallest:
         return "float32", replace(hw, gib=half)
@@ -726,8 +726,9 @@ class Node:
             kind = {"nf4": "of free GPU memory", "mlx": "of unified memory"}.get(self.hw.backend, "of RAM")
             raise NodeError(f"{e}. This machine offers {self.hw.gib:.1f} GiB {kind} ({self.hw.name}). "
                             f"This network needs at least "
-                            f"{self.manifest.window_gib(*self.manifest.stages()[0], self.hw.backend):.1f} GiB free. "
-                            f"Close other programs that use that memory and try again.") from None
+                            f"{self.manifest.minimum_window_gib(self.hw.backend):.1f} GiB free. "
+                            f"This is a planning estimate, not measured usage. A smaller slice is selected automatically when available; "
+                            f"check the offered memory limit (--stage-gib) before increasing it.") from None
 
     def _cached_windows(self) -> dict:
         """Bytes already on disk for each window this machine could serve (empty when unknown)."""
@@ -1044,6 +1045,17 @@ class Node:
         from commonnet.serve import NetworkBackend
 
         manifest = network.manifest
+        if self.hw.backend == "cpu" and self.window is not None:
+            # Serving and local chat are separate allocations. The CPU planner
+            # budgets in BF16 units; float32 service halves that offered budget.
+            scale = 2 if self.cpu_dtype == "float32" else 1
+            offered = self.hw.gib * scale
+            serving = self.manifest.window_gib(*self.window, "cpu") * scale
+            chat = 2 * manifest.io_gib.get("cpu", 0) + manifest.fixed_gib
+            if serving + chat > offered:
+                raise RuntimeError(f"CPU contribution is running, but the local chat client needs an estimated "
+                                   f"{chat:.1f} GiB in addition to the serving slice; this exceeds the "
+                                   f"{offered:.1f} GiB budget. Keep contributing with --no-api or allow more memory only if it is available.")
         checkpoint = os.environ.get("COMMONNET_LOCAL_CHECKPOINT")
         if checkpoint and getattr(network, "_fallback_from", None):
             raise RuntimeError("COMMONNET_LOCAL_CHECKPOINT prevents a safe model switch to the Bonsai fallback; "

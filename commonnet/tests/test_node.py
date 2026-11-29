@@ -272,7 +272,7 @@ class ApiClientPart(NodeCase):
         with mock.patch.dict(os.environ, env), mock.patch("commonnet.hub.Hub", FakeHub), \
                 mock.patch("commonnet.serve.NetworkBackend", fake_backend):
             os.environ.pop("COMMONNET_LOCAL_CHECKPOINT", None) if environ is None else None
-            n._default_api_backend(object())
+            n._default_api_backend(type("Network", (), {"manifest": n.manifest})())
         return fetched, built
 
     def test_a_cpu_peer_takes_its_client_part_from_the_float_repo_not_the_4bit_one(self):

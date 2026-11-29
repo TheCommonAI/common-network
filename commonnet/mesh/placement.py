@@ -102,7 +102,7 @@ def choose_window(manifest: Manifest, live, gib: float, backend: str, me: str | 
     stage_index = {s: i for i, s in enumerate(manifest.stages())}
     candidates = manifest.windows_fitting(gib, backend)
     if not candidates:
-        raise NoWindow(f"{gib:.2f} GiB is too little for even one stage ({manifest.window_gib(*manifest.stages()[0], backend):.2f} GiB)")
+        raise NoWindow(f"{gib:.2f} GiB is too little for even one stage ({manifest.minimum_window_gib(backend):.2f} GiB)")
 
     cached = cached or {}
     use_cache = any(v > 0 for v in cached.values())

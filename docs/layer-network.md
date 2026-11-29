@@ -342,3 +342,30 @@ and local firewall rules for direct mode; otherwise the peer uses its tunnel fal
 | `COMMONNET_GATEWAY=off` | no directory; `=URL` another gateway |
 
 Gateway down or old: everything behaves as before.
+
+### Small CPU contributors and memory estimates
+
+The Nanbeige manifest now supports one-layer CPU boundaries while retaining the
+existing MLX/NF4/WebGPU placement boundaries and the same model/network identity.
+Existing GPU windows remain valid. Updated clients can route through the smaller
+CPU slices; older clients that know only the coarse layout must update before
+they can use those new slices.
+
+CPU planning uses 1.2 GiB per BF16 layer (the decoder weights derived from the
+published 7168/22016/56-head/8-KV-head configuration are about 1.10 GiB), plus the
+existing workspace reserve and 2.3 GiB per embedding/head endpoint. These are
+planning budgets, not measured peak resident memory. CPUs without fast BF16 use
+the existing float32 policy and halve the planning budget before choosing a slice.
+An 8.98 GiB offer therefore fits a four-layer BF16 prefix (estimated 7.8 GiB) or a
+one-layer float32 prefix (estimated 8.4 GiB), rather than requiring a nine-layer
+21 GiB stage. Actual workload/context still affects peak use.
+
+Serving layers and hosting a local chat client are separate allocations. If the
+client's extra embedding/head weights would exceed the CPU offer, the node keeps
+contributing and reports the local API limitation instead of loading those weights.
+`--no-api` explicitly runs a contribution-only node. This does not switch the
+contributor to a different model.
+
+After updating, restart a running node so the launcher fetches current network
+code and reloads the manifest: `common leave`, `common update`, `common join`.
+Pinned `COMMONNET_REF` or explicit old seed manifests retain their pinned layout.
