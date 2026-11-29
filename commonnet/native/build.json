@@ -1,6 +1,6 @@
 {
-  "source_sha256": "d56b3ca0d569d5312c445cdc2483bc001e0116ef147ecff213b093db1493d755",
-  "binary_sha256": "0db8e76fa6622cb3dbdb5ceefec0d9cf9cf7fe8a11f3fcf3d6842a598c5faf0a",
+  "source_sha256": "6293119044066229754596b71b0b46856dcfd89539e63a411d090a1b973f3dae",
+  "binary_sha256": "49437dc68a6b4b1b474c95770ceaecc76106fcb00afec0be707e35be9cdfb7e9",
   "sdk": "26.5",
   "architectures": [
     "arm64",

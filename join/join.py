@@ -1840,6 +1840,31 @@ def wait_for_waitlist_launch(*, home=None, run=subprocess.run, sleep=time.sleep)
     common_script = Path(__file__).resolve().with_name("common.py")
     if not common_script.is_file():
         common_script = Path(__file__).resolve().parent.parent / "common" / "common.py"
+    progress = home / "waitlist-progress.json"
+
+    def report_progress(count=None):
+        staged = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=home, delete=False) as output:
+                staged = Path(output.name)
+                json.dump({"pid": os.getpid(), "ts": time.time(), "installations": count}, output)
+            staged.replace(progress)
+        except OSError:
+            pass  # The waitlist still works if the tray cannot read progress.
+        finally:
+            if staged is not None:
+                try:
+                    staged.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def clear_progress():
+        try:
+            progress.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    report_progress()
     failures = 0
     needs_registration = False
     while True:
@@ -1849,6 +1874,7 @@ def wait_for_waitlist_launch(*, home=None, run=subprocess.run, sleep=time.sleep)
             except (OSError, ValueError):
                 state = {}
             if isinstance(state, dict) and state.get("launch_open") is True:
+                clear_progress()
                 return
             register = needs_registration or not isinstance(state, dict) or state.get("registered") is not True
             command = [sys.executable, str(common_script), "--no-update", "waitlist"]
@@ -1866,12 +1892,15 @@ def wait_for_waitlist_launch(*, home=None, run=subprocess.run, sleep=time.sleep)
                 sleep(30)
                 continue
             if status["open"]:
+                clear_progress()
                 print(f"{status.get('area', 'Your area')} launch is open. Starting your background node.", flush=True)
                 return
             failures = 0
+            report_progress(count)
             print(f"{status.get('area', 'Local')} Waitlist: {count} / 40 installed. Serving will start automatically at launch.", flush=True)
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
             failures += 1
+            report_progress()
             print("Waiting for the local launch check; retrying automatically.", flush=True)
         sleep(min(300, 30 * (2 ** min(failures, 4))))
 

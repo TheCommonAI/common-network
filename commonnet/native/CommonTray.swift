@@ -136,6 +136,22 @@ private struct NodeSummary {
     var color: Color = .secondary
 }
 
+private struct LaunchProgress: Decodable {
+    let pid: Int32
+    let ts: Double
+    let installations: Int?
+
+    func summary(now: Double = Date().timeIntervalSince1970) -> NodeSummary? {
+        // The launcher backs off for up to five minutes when checks fail.
+        guard pid > 0, kill(pid, 0) == 0 || errno == EPERM,
+              (-5...370).contains(now - ts) else { return nil }
+        let title = installations.map { "Waiting for launch · \($0)/40" } ?? "Waiting for launch"
+        return NodeSummary(badge: "Waitlist", title: title,
+                           detail: "Common will start serving automatically when your area reaches 40 installations.",
+                           color: .orange)
+    }
+}
+
 private struct Activity: Decodable {
     var stageSessions: Int?
     var windowSeconds: Double?
@@ -234,6 +250,12 @@ private final class TrayModel: ObservableObject {
         if let data = try? Data(contentsOf: statusPath), let node = try? JSONDecoder().decode(NodeSnapshot.self, from: data) {
             summary = node.summary()
         } else { summary = NodeSummary() }
+        if summary.badge == "Offline",
+           let data = try? Data(contentsOf: configPath.deletingLastPathComponent().appendingPathComponent("waitlist-progress.json")),
+           let progress = try? JSONDecoder().decode(LaunchProgress.self, from: data),
+           let waiting = progress.summary() {
+            summary = waiting
+        }
         // A CLI reinstall can update saved limits while the panel is closed. Preserve unsaved choices.
         if !busy, let config = try? ServiceConfig.load(configPath) {
             let wasDirty = dirty
