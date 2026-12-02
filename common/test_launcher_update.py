@@ -125,10 +125,12 @@ class LauncherUpdateTests(unittest.TestCase):
     def test_join_does_not_fetch_stale_raw_files_after_a_successful_update(self):
         args = type("Args", (), dict(no_update=False, auto=False, model=None, region=None, rest=[]))()
         with mock.patch.object(common, "_LAUNCHER_CURRENT", True), \
+                mock.patch.object(common, "_waitlist_join_ready", return_value=True), \
                 mock.patch.object(common.urllib.request, "urlopen", side_effect=AssertionError("unexpected download")), \
                 mock.patch.object(common, "_exec") as execute:
             common.cmd_join_or_serve("join", "https://example", args)
         self.assertIn("--no-update", execute.call_args.args[0])
+        self.assertIn("--background-updates", execute.call_args.args[0])
 
     def test_real_update_command_restores_original_shaded_banner(self):
         class Handler(http.server.BaseHTTPRequestHandler):

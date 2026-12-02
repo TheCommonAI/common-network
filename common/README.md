@@ -59,3 +59,8 @@ versions. Review and submit it in your browser. Empty input or `n` skips it;
 scripts, invalid command syntax and Ctrl+C do not prompt. Common credential
 patterns are redacted, but review the draft for private information.
 
+Background nodes installed with `common join` check for launcher updates at startup,
+after a detected sleep, and every 30 minutes while awake. Updates take effect as
+new CLI commands run or the node restarts. Run `common join` again after upgrading
+to enable this on an existing background service, or use `common --no-update join`
+to opt out.

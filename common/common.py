@@ -629,6 +629,19 @@ def _fetch_update_bundle() -> dict[str, bytes]:
 
 
 def _install_update_bundle(bundle: dict[str, bytes]) -> list[str]:
+    """Serialize bundle installs across the CLI and the background service."""
+    directory = Path(__file__).resolve().parent
+    with (directory / ".launcher-update.lock").open("ab") as lock:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        return _replace_update_bundle(bundle)
+
+
+def _replace_update_bundle(bundle: dict[str, bytes]) -> list[str]:
     """Stage every changed file first, then replace; restore originals on a failed swap."""
     current = Path(__file__).resolve()
     checkout = current.parent.parent
@@ -3042,6 +3055,9 @@ def cmd_join_or_serve(verb: str, gateway: str, args: argparse.Namespace, extra_m
                     "--legacy", "--lan", "--list-catalogue"}
     if verb == "join" and not action_flags.intersection(rest):
         argv += ["--permanent"]
+    if (verb == "join" and "--permanent" in argv + rest and join_py != checkout_join
+            and not args.no_update and "--no-update" not in rest):
+        argv += ["--background-updates"]
     # Forward remaining flags intact, including presets and resource choices.
     argv += rest
 

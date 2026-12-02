@@ -1500,7 +1500,9 @@ def _service_argv(args: argparse.Namespace) -> list[str]:
         argv = [sys.executable, os.path.abspath(__file__), "--foreground"]
         if getattr(args, "nodes", None) is not None:
             argv += [f"--nodes={args.nodes}"]
-        if args.no_update:
+        if getattr(args, "background_updates", False):
+            argv += ["--no-update", "--background-updates"]
+        elif args.no_update:
             argv += ["--no-update"]
         if getattr(args, "no_api", False):
             argv += ["--no-api"]
@@ -1866,6 +1868,40 @@ def install_controls() -> None:
                          stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def update_background_launcher(stop: threading.Event) -> None:
+    """Stage launcher updates while the node serves or waits for launch."""
+    launcher = Path(__file__).resolve().with_name("common.py")
+    if not launcher.is_file():
+        return
+
+    poll_seconds = 5
+    wake_gap_seconds = 20
+    last_poll = time.time()
+    next_check = time.monotonic() + 10  # give Wi-Fi time to reconnect
+    while not stop.wait(poll_seconds):
+        now = time.time()
+        uptime = time.monotonic()
+        if now - last_poll >= wake_gap_seconds:
+            # Wall time includes suspend on platforms where monotonic time pauses.
+            next_check = uptime + 10
+        last_poll = now
+        if uptime < next_check:
+            continue
+        try:
+            result = subprocess.run(
+                [sys.executable, str(launcher), "update"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                **(_hidden_windows_console() if os.name == "nt" else {}),
+            )
+            interval = UPDATE_CHECK_INTERVAL_SECONDS if result.returncode == 0 else 60
+            if result.returncode == 0 and "Updated launcher" in result.stdout:
+                print(result.stdout.rstrip(), flush=True)
+        except (OSError, subprocess.SubprocessError):
+            interval = 60
+        last_poll = time.time()
+        next_check = time.monotonic() + interval
+
+
 def wait_for_waitlist_launch(*, home=None, run=subprocess.run, sleep=time.sleep) -> None:
     """A lightweight service wait, before runtime setup or model downloads."""
     home = Path(home) if home is not None else Path.home() / ".common-network"
@@ -2120,6 +2156,7 @@ def main() -> None:
     parser.add_argument("--cost", type=float, default=0, help="Declared cost per 1k tokens (default: 0, it's free)")
     parser.add_argument("--capability", default=None, help="Override the auto-generated capability description")
     parser.add_argument("--no-update", action="store_true", default=bool(os.environ.get("COMMON_NO_UPDATE")), help="Skip the self-update check (useful when hacking on this script locally)")
+    parser.add_argument("--background-updates", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--debug", action="store_true", help="Show full join logs from the start (press d while joining to toggle)")
     parser.add_argument("--lan", action="store_true", help="Use a LAN worker address instead of a Cloudflare tunnel; still registers with --gateway (production by default).")
     parser.add_argument("--controls", action="store_true", help="Open the background node's menu-bar/tray resource controls")
@@ -2230,26 +2267,32 @@ def main() -> None:
         if args.permanent:
             install_permanent(args)
             return
-        wait_for_waitlist_launch()
-        if args.cpu_threads:
-            # Set these before launching the runtime: BLAS reads them when its libraries import.
-            for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
-                os.environ[name] = str(args.cpu_threads)
-        node_args = [] if args.api is None else ["--api", str(args.api)]
-        if args.nodes is not None:
-            node_args += ["--nodes", str(args.nodes)]
-        if args.no_draft:
-            node_args += ["--no-draft"]
-        if args.layers:
-            node_args += ["--layers", args.layers]
-        if args.stage_gib:
-            node_args += ["--stage-gib", str(args.stage_gib)]
-        if args.local_front:
-            node_args += ["--local-front", args.local_front]
-        node_args += _resource_flags(args)
-        node_args += _direct_flags(args)
-        # Direct mode with no network named: the built-in manifest and the DHT, no seed URL (name one with --network URL)
-        run_network_member(args.network or ("dht" if args.direct and args.nodes is None else None), node_args, debug=args.debug)
+        stop_updates = threading.Event()
+        if args.background_updates and not os.environ.get("COMMON_NO_UPDATE"):
+            threading.Thread(target=update_background_launcher, args=(stop_updates,), daemon=True).start()
+        try:
+            wait_for_waitlist_launch()
+            if args.cpu_threads:
+                # Set these before launching the runtime: BLAS reads them when its libraries import.
+                for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+                    os.environ[name] = str(args.cpu_threads)
+            node_args = [] if args.api is None else ["--api", str(args.api)]
+            if args.nodes is not None:
+                node_args += ["--nodes", str(args.nodes)]
+            if args.no_draft:
+                node_args += ["--no-draft"]
+            if args.layers:
+                node_args += ["--layers", args.layers]
+            if args.stage_gib:
+                node_args += ["--stage-gib", str(args.stage_gib)]
+            if args.local_front:
+                node_args += ["--local-front", args.local_front]
+            node_args += _resource_flags(args)
+            node_args += _direct_flags(args)
+            # Direct mode with no network named: the built-in manifest and the DHT, no seed URL (name one with --network URL)
+            run_network_member(args.network or ("dht" if args.direct and args.nodes is None else None), node_args, debug=args.debug)
+        finally:
+            stop_updates.set()
         return
     if fell_back:
         die("this machine cannot join the Common network: it needs macOS, Windows or Linux with Python 3.10+ "

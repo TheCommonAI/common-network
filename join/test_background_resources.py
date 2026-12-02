@@ -37,6 +37,29 @@ def service_args(**changes):
     return argparse.Namespace(**values)
 
 
+class BackgroundUpdateTests(unittest.TestCase):
+    def test_service_preserves_background_update_flag(self):
+        argv = join._service_argv(service_args(background_updates=True))
+        self.assertIn("--background-updates", argv)
+
+    def test_wake_checks_again_and_failure_retries(self):
+        stop = mock.Mock()
+        stop.wait.side_effect = [False] * 17 + [True]
+        # The laptop sleeps between the first check and the next poll. The
+        # monotonic clock pauses during sleep, while wall time advances.
+        wall_times = [0, 5, 10, 10, 1015, 1020, 1025, 1025, *range(1030, 1090, 5), 1085]
+        monotonic_times = [0, 5, 10, 10, 15, 20, 25, 25, *range(30, 90, 5), 85]
+        with mock.patch.object(Path, "is_file", return_value=True), \
+                mock.patch.object(join.time, "time", side_effect=wall_times), \
+                mock.patch.object(join.time, "monotonic", side_effect=monotonic_times), \
+                mock.patch.object(join.subprocess, "run") as run:
+            run.side_effect = [subprocess.CompletedProcess([], code, stdout="")
+                               for code in (0, 1, 0)]
+            join.update_background_launcher(stop)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_args.args[0][-1], "update")
+
+
 class SavedResourceChoices(unittest.TestCase):
     def test_resource_limits_and_no_api_survive_a_service_restart(self):
         argv = join._service_argv(service_args())
