@@ -53,9 +53,17 @@ class DirectFlags(unittest.TestCase):
             self.assertIn(flag, argv)
         self.assertEqual(argv[-1], "--network")    # the spec still goes last
 
+    def test_bootstrap_only_flags_survive_service_restart(self):
+        args = argparse.Namespace(network="", no_update=True, api=None, layers=None, direct=False,
+                                  no_direct=True, bootstrap=["bootstrap.example:7472"], dht_port=7473, dht_only=True)
+        argv = join._service_argv(args)
+        for flag in ("--bootstrap=bootstrap.example:7472", "--dht-port=7473", "--dht-only", "--no-direct"):
+            self.assertIn(flag, argv)
+        self.assertIn("--dht-only", join._direct_flags(args))
+
     def test_direct_options_without_direct_are_a_parse_error(self):
         import subprocess
-        out = subprocess.run([sys.executable, str(HERE / "join.py"), "--no-update", "--bootstrap", "1.2.3.4:5"],
+        out = subprocess.run([sys.executable, str(HERE / "join.py"), "--no-update", "--public-ip", GLOBAL],
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 2)
         self.assertIn("need --direct", out.stderr)

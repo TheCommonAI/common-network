@@ -1,0 +1,22 @@
+[Unit]
+Description=Common DHT bootstrap (all model networks)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=common-dht
+WorkingDirectory=/opt/common-dht/repo
+EnvironmentFile=-/etc/common-dht/bootstrap.env
+ExecStart=/opt/common-dht/venv/bin/python -m commonnet.dht --bind 0.0.0.0:7472 --identity /var/lib/common-dht/identity.key
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

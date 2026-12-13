@@ -6,9 +6,18 @@ block (commonnet.block.BlockRange) that keeps a KV cache per session. A client
 chains the blocks for every token.
 """
 
-from commonnet.block import BlockRange
-from commonnet.client import BlockEndpoint, Client, LocalTransport, Transport
 
 __version__ = "0.5.2"
 
 __all__ = ["BlockRange", "BlockEndpoint", "Client", "LocalTransport", "Transport"]
+
+
+def __getattr__(name):
+    # Bootstrap-only nodes must not import the model runtimes or torch.
+    if name == "BlockRange":
+        from commonnet.block import BlockRange
+        return BlockRange
+    if name in ("BlockEndpoint", "Client", "LocalTransport", "Transport"):
+        from commonnet import client
+        return getattr(client, name)
+    raise AttributeError(name)

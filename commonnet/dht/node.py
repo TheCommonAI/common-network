@@ -172,7 +172,19 @@ class DhtNode:
         self._last_boot = time.monotonic()
         before = len(self.table)
         own = self.address
-        jobs = [(a, None, {"t": "ping"}) for a in targets if a != own]
+        # UDP replies come from numeric IPv4 addresses; resolve DNS names before
+        # registering expected response addresses, and re-resolve on each bootstrap.
+        resolved = []
+        for host, port in targets:
+            try:
+                addresses = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)
+            except OSError:
+                continue
+            for info in addresses[:4]:
+                addr = tuple(info[4])
+                if addr != own and addr not in resolved:
+                    resolved.append(addr)
+        jobs = [(a, None, {"t": "ping"}) for a in resolved]
         if jobs:
             self._rpc_many(jobs)
         if len(self.table):

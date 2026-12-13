@@ -1475,8 +1475,16 @@ def _direct_flags(args: argparse.Namespace) -> list[str]:
     """The --direct options as `commonnet.node` flags, in `--name=value` form. Empty unless --direct was given."""
     if not getattr(args, "direct", False):
         # Plain `common join`: try a direct connection, fall back to the tunnel. --no-direct keeps the tunnel only.
-        return ["--no-rtc"] if getattr(args, "no_direct", False) else ["--auto-direct"]
+        flags = ["--no-rtc"] if getattr(args, "no_direct", False) else ["--auto-direct"]
+        flags += [f"--bootstrap={b}" for b in (getattr(args, "bootstrap", None) or [])]
+        if getattr(args, "dht_port", None) is not None:
+            flags.append(f"--dht-port={args.dht_port}")
+        if getattr(args, "dht_only", False):
+            flags.append("--dht-only")
+        return flags
     flags = ["--direct"]
+    if getattr(args, "dht_only", False):
+        flags.append("--dht-only")
     flags += [f"--bootstrap={b}" for b in (getattr(args, "bootstrap", None) or [])]
     for name, attr in (("--public-ip", "public_ip"), ("--external-port", "external_port"), ("--dht-port", "dht_port"),
                        ("--port", "direct_port")):
@@ -1521,8 +1529,14 @@ def _service_argv(args: argparse.Namespace) -> list[str]:
             argv += [f"--local-front={args.local_front}"]
         if getattr(args, "no_direct", False):
             argv.append("--no-direct")
-        elif getattr(args, "direct", False):
+        if getattr(args, "direct", False):
             argv += _direct_flags(args)
+        else:
+            argv += [f"--bootstrap={b}" for b in (getattr(args, "bootstrap", None) or [])]
+            if getattr(args, "dht_port", None) is not None:
+                argv.append(f"--dht-port={args.dht_port}")
+            if getattr(args, "dht_only", False):
+                argv.append("--dht-only")
         if getattr(args, "nodes", None) is not None:
             return argv
         network = args.network
@@ -2134,11 +2148,12 @@ def main() -> None:
     parser.add_argument("--no-direct", action="store_true", help="With the layer network: tunnel only, never try a direct connection (peers are still found through the gateway directory)")
     parser.add_argument("--auto-direct", action="store_true", help=argparse.SUPPRESS)  # old installed services
     parser.add_argument("--direct", action="store_true", help="With the layer network (experimental): force serving over TLS on a public address, found through a DHT. A plain join already tries a direct WebRTC path and falls back to a tunnel; --no-direct skips that. See docs/layer-network.md")
-    parser.add_argument("--bootstrap", action="append", default=[], metavar="HOST:PORT", help="With --direct: a DHT node to join through (repeatable)")
+    parser.add_argument("--dht-only", action="store_true", help="Disable Railway peer discovery; use DHT and explicit seeds")
+    parser.add_argument("--bootstrap", action="append", default=[], metavar="HOST:PORT", help="DHT bootstrap node to join through (repeatable)")
     parser.add_argument("--direct-port", type=int, default=None, metavar="N", help="With --direct: the TCP port to serve on (default: any free port; set it when you forward a port by hand)")
     parser.add_argument("--public-ip", metavar="IP", help="With --direct: your public IPv4, for a port you forwarded by hand")
     parser.add_argument("--external-port", type=int, metavar="N", help="With --direct: the TCP port the internet uses to reach --direct-port (default: the same)")
-    parser.add_argument("--dht-port", type=int, default=None, metavar="N", help="With --direct: UDP port for the DHT (default: any)")
+    parser.add_argument("--dht-port", type=int, default=None, metavar="N", help="UDP port for the DHT (default: any)")
     parser.add_argument("--no-tunnel-fallback", action="store_true", help="With --direct: refuse to start rather than use a tunnel when this machine is not reachable")
     parser.add_argument("--legacy", action="store_true", help="Retired: the old whole-model gateway. This flag no longer joins anything; run `common join` with no flags")
     parser.add_argument("--auto", action="store_true", help="Accept the network's recommended model automatically, no confirmation prompt")
@@ -2230,9 +2245,9 @@ def main() -> None:
     if (args.direct or args.bootstrap or args.public_ip or args.external_port or args.dht_port is not None
             or args.direct_port is not None or args.no_tunnel_fallback) and mode != "network":
         parser.error("--direct and its options are only used with the layer network (--network, or a plain join on a machine that can serve it)")
-    if not args.direct and (args.bootstrap or args.public_ip or args.external_port or args.dht_port is not None
+    if not args.direct and (args.public_ip or args.external_port
                             or args.direct_port is not None or args.no_tunnel_fallback):
-        parser.error("--bootstrap, --public-ip, --external-port, --direct-port, --dht-port and --no-tunnel-fallback need --direct")
+        parser.error("--public-ip, --external-port, --direct-port and --no-tunnel-fallback need --direct")
     if args.layers and mode != "network":
         parser.error("--layers is only used with the layer network (--network, or a plain join on a machine that can serve it)")
     if _resource_flags(args) and mode != "network":

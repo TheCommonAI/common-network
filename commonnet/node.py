@@ -396,10 +396,14 @@ class Node:
                  status: StatusFile | None = None, status_s: float = STATUS_SECONDS,
                  api_port: int | None = None, api_backend=None, no_draft: bool = False,
                  fixed_window: tuple[int, int] | None = None,
-                 direct=None, state_dir=None, decider=None, gateway=None, local_front=None):
+                 direct=None, state_dir=None, decider=None, gateway=None, local_front=None, dht_bootstrap=(), dht_port=None, directory_fallback=True):
         # direct (a commonnet.direct.DirectConfig) turns on direct mode: DHT discovery, a TLS block server on a
         # public address, no tunnel unless the node proves unreachable. None (the default) changes nothing.
         self.direct, self.state_dir, self._decider = direct, state_dir, decider
+        self.dht_bootstrap = list(dht_bootstrap)
+        self.dht_port = dht_port
+        self._dht_enabled = not stub or direct is not None or bool(dht_bootstrap) or not directory_fallback
+        self._directory_enabled = directory_fallback and os.environ.get("COMMONNET_DIRECTORY_FALLBACK", "1").lower() not in ("0", "false", "off", "no")
         # local_front (None | "auto" | "on" | a layer count): also hold layers [0, F) here and run them in the chat client's
         # process (commonnet/localfront.py). CLI joins default to auto; None keeps programmatic Node users unchanged.
         self.local_front_setting = local_front
@@ -409,7 +413,7 @@ class Node:
         # gateway (a URL, or None): the rendezvous directory. Peers found there become seeds and DHT contacts, and this
         # node's record is announced there. Absent or failing, nothing changes.
         self.gateway = gateway.rstrip("/") if gateway else None
-        self._pinned = direct is not None or self.gateway is not None   # gossip may meet pinned https://IP peers
+        self._pinned = self._dht_enabled or direct is not None or self.gateway is not None   # gossip may meet pinned https://IP peers
         self._dir_records: list = []
         self._gw_check = None
         self.dht = None
@@ -578,10 +582,10 @@ class Node:
         if self._status is not None:
             self.write_status()
             self._spawn(self._status_loop, "node-status")
-        self._learn_directory()
+        self._ensure_dht()
+        if self._needs_directory():
+            self._learn_directory()
         self._learn()
-        if self.direct is not None:
-            self._start_dht()
         self._gossiper = Gossiper(self.table, self.manifest, self.record, self.seeds,
                                   **({"exchange_fn": mesh_gossip.pinned_exchange} if self._pinned else {}))
         if self.gossip_s is not None:
@@ -668,7 +672,7 @@ class Node:
 
     def _learn_directory(self) -> None:
         """Ask the gateway's directory who is online: verified records go in the table and become gossip seeds."""
-        if not self.gateway:
+        if not self.gateway or not self._directory_enabled:
             return
         found = [r for r in mesh_directory.fetch(self.gateway, self.manifest.id, now=self.clock())
                  if r["peer"] != self.identity.peer]
@@ -679,6 +683,14 @@ class Node:
                 self.seeds.append(r["url"])
         if found:
             self.log(f"directory: {len(found)} peer(s) online")
+            if self.dht is not None and not len(self.dht.table):
+                contacts = mesh_directory.dht_contacts(found, self.identity.peer)
+                if contacts:
+                    try:
+                        self.dht.bootstrap(contacts)
+                        self._merge_dht()
+                    except Exception as e:
+                        self.log(f"DHT compatibility bootstrap failed ({type(e).__name__})")
 
     def _learn(self) -> None:
         fetch = mesh_gossip.pinned_fetch_peers if self._pinned else mesh_gossip.fetch_peers
@@ -826,19 +838,43 @@ class Node:
 
     # -- direct mode (experimental; see commonnet/direct.py and docs/direct-mode.md) -------------
 
+    def _needs_directory(self) -> bool:
+        if not self.gateway or not self._directory_enabled:
+            return False
+        if self.dht is None or not len(self.dht.table):
+            return True
+        # During migration, the directory can fill a gap left by older peers.
+        return not all(placement.coverage(self.manifest, self.table.live()))
+
+    def _ensure_dht(self) -> None:
+        if not self._dht_enabled or self.dht is not None:
+            return
+        try:
+            self._start_dht()
+        except Exception as e:
+            dht, self.dht = self.dht, None
+            if dht is not None:
+                try:
+                    dht.stop()
+                except Exception:
+                    pass
+            self.log(f"DHT startup failed ({type(e).__name__}); will retry")
+
     def _start_dht(self) -> None:
         from commonnet.dht import DhtNode, load_bootstrap
         from commonnet.dht.bootstrap import parse_addr
         cfg = self.direct
-        boots = [parse_addr(b) for b in cfg.bootstrap]
+        boots = [parse_addr(b) for b in self.dht_bootstrap + (list(cfg.bootstrap) if cfg else [])]
+        boots = list(dict.fromkeys(boots))
         boots += [a for a in load_bootstrap() if a not in boots]
         boots += [a for a in mesh_directory.dht_contacts(self._dir_records, self.identity.peer) if a not in boots]
-        host = "127.0.0.1" if cfg.loopback else "0.0.0.0"
-        want = cfg.dht_port or (direct_mod_default_dht() if cfg.auto else 0)
+        loopback = bool(cfg and cfg.loopback)
+        host = "127.0.0.1" if loopback else "0.0.0.0"
+        want = self.dht_port or (cfg.dht_port if cfg else None) or direct_mod_default_dht()
         for bind_port in ([want, 0] if want else [0]):   # the default port may be busy: any free one then
             try:
                 self.dht = DhtNode(self.identity, bind=(host, bind_port), bootstrap=boots, network_id=self.manifest.id,
-                                   allow_private_dial=cfg.loopback)
+                                   allow_private_dial=loopback)
                 self.dht.start()
                 break
             except OSError:
@@ -851,9 +887,9 @@ class Node:
         except Exception as e:
             self.log(f"DHT bootstrap failed ({type(e).__name__}); continuing")
         self._merge_dht()
-        if not boots and not self.seeds and not self.gateway:
-            self.log("no bootstrap node and no seed: this peer starts the network; others join with "
-                     f"--bootstrap <this machine's address>:{self.dht.address[1]}")
+        if not boots and not self.seeds:
+            self.log(f"DHT has no configured bootstrap contacts (UDP {self.dht.address[1]}). "
+                     "Configure a reachable --bootstrap HOST:PORT for automatic discovery.")
 
     def _merge_dht(self) -> None:
         if self.dht is None:
@@ -864,17 +900,16 @@ class Node:
             self.log(f"DHT lookup failed ({type(e).__name__})")
 
     def _announce(self, record) -> None:
-        """Put the freshly signed record into the DHT (direct mode only; failures are not fatal)."""
+        """Publish signed peer records through DHT, with optional legacy directory compatibility."""
         if record is None or not record.get("url"):
             return
-        if self.gateway and self.state == "up":
+        if self.dht is not None:
+            try:
+                self.dht.announce(record)
+            except Exception as e:
+                self.log(f"DHT announce failed ({type(e).__name__}: {e})")
+        if self.gateway and self._directory_enabled and self.state == "up":
             self._announce_to_directory(record)
-        if self.dht is None:
-            return
-        try:
-            self.dht.announce(record)
-        except Exception as e:
-            self.log(f"DHT announce failed ({type(e).__name__}: {e})")
 
     def _announce_to_directory(self, record) -> None:
         """Say in the log when this node is, or stops being, listed on the directory.
@@ -962,7 +997,13 @@ class Node:
         saying yes verifies the address. A gateway that saw a different IP than ours cannot vouch for it."""
         def dial(ip, port):
             answers = []
-            if self.gateway:
+            if self.dht is not None:
+                d = self.dht.dial_back(ip, port)
+                answers.append(d)
+                if d:
+                    self._verified_by = "verified by a peer"
+                    return True
+            if self.gateway and self._directory_enabled:
                 if self._gw_check is None:
                     self._gw_check = mesh_directory.check(self.gateway, port, fp) or {}
                 g = self._gw_check
@@ -974,12 +1015,6 @@ class Node:
                     answers.append(g.get("reachable"))
                 if answers[-1]:
                     self._verified_by = "verified by the gateway"
-                    return True
-            if self.dht is not None:
-                d = self.dht.dial_back(ip, port)
-                answers.append(d)
-                if d:
-                    self._verified_by = "verified by a peer"
                     return True
             return False if any(a is False for a in answers) else None
         return dial
@@ -1341,7 +1376,7 @@ class Node:
         if self._gossiper is not None:
             # Peers that failed just before sleep should get another chance now.
             self._gossiper.failures.clear()
-        self._learn_directory()
+        self._ensure_dht()
         self._learn()
         if self.dht is not None:
             try:
@@ -1350,6 +1385,8 @@ class Node:
             except Exception as e:
                 self.log(f"DHT refresh after resume failed ({type(e).__name__})")
 
+        if self._needs_directory():
+            self._learn_directory()
         if self.direct is not None:
             self._reopen_direct_endpoint()
             return
@@ -1432,12 +1469,12 @@ class Node:
                 last_wall, last_mono = wall, mono
                 if elapsed >= RESUME_GAP_SECONDS:
                     self._after_resume()
+                self._ensure_dht()
                 self._announce(self.publish())
                 now = time.monotonic()
-                if self.gateway:
-                    self.table.merge_many(mesh_directory.fetch(self.gateway, self.manifest.id, now=self.clock()))
-                if self.direct is not None:
-                    self._merge_dht()
+                self._merge_dht()
+                if self._needs_directory():
+                    self._learn_directory()
                 self._log_plan_readiness()
                 if now - last_tunnel_check >= TUNNEL_CHECK_SECONDS:
                     last_tunnel_check = now
@@ -1549,6 +1586,7 @@ def build_parser() -> argparse.ArgumentParser:
     d = p.add_argument_group("direct mode (experimental): no Cloudflare tunnel, peers found through a DHT; see docs/layer-network.md")
     d.add_argument("--direct", action="store_true", help="serve over TLS on a public address and announce into the DHT. "
                    "The tunnel is used only if this machine proves unreachable (unless --no-tunnel-fallback). Off by default")
+    d.add_argument("--dht-only", action="store_true", help="disable Railway discovery and reachability checks; DHT and explicit seeds still work")
     d.add_argument("--bootstrap", action="append", default=[], metavar="HOST:PORT",
                    help="a DHT node to join through (repeatable; also commonnet/networks/bootstrap.json and COMMONNET_DHT_BOOTSTRAP)")
     d.add_argument("--public-ip", metavar="IP", help="your public IPv4, for a port you forwarded by hand")
@@ -1570,11 +1608,13 @@ def stray_direct_flags(args) -> list:
 def direct_config(args):
     """The DirectConfig for the parsed arguments, or None without --direct. Raises NodeError on a bad combination."""
     from commonnet.direct import DirectConfig, is_public_ipv4
+    if not 0 <= args.dht_port < 65536:
+        raise NodeError("--dht-port must be a port number")
     if not args.direct and args.auto_direct and not args.no_tunnel and not stray_direct_flags(args):
-        return DirectConfig(bootstrap=list(args.bootstrap), auto=True)
+        return DirectConfig(bootstrap=list(args.bootstrap), dht_port=args.dht_port, auto=True)
     if not args.direct:
-        stray = [f for f, v in (("--bootstrap", args.bootstrap), ("--public-ip", args.public_ip),
-                                ("--external-port", args.external_port), ("--dht-port", args.dht_port),
+        stray = [f for f, v in (("--public-ip", args.public_ip),
+                                ("--external-port", args.external_port),
                                 ("--no-tunnel-fallback", args.no_tunnel_fallback), ("--direct-loopback", args.direct_loopback)) if v]
         if stray:
             raise NodeError(f"{', '.join(stray)} only apply with --direct")
@@ -1659,7 +1699,8 @@ def _main(args) -> int:
     gateway = mesh_directory.gateway_url(default=None if args.stub else mesh_directory.DEFAULT_GATEWAY)
     node = Node(manifest, seeds, identity, hardware, port=args.port, stub=args.stub, tunnel=not args.no_tunnel,
                 advertise=args.advertise, status=status, api_port=args.api, no_draft=args.no_draft, fixed_window=fixed_window,
-                direct=direct, state_dir=directory, gateway=gateway, local_front=local_front)
+                direct=direct, state_dir=directory, gateway=gateway, local_front=local_front,
+                dht_bootstrap=args.bootstrap, dht_port=args.dht_port, directory_fallback=not args.dht_only)
 
     def leave(signum, frame):
         node.request_leave()

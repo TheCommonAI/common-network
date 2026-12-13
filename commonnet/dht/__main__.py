@@ -18,10 +18,11 @@ def main(argv=None) -> int:
                     help="a node to join through (repeatable); also commonnet/networks/bootstrap.json and COMMONNET_DHT_BOOTSTRAP")
     ap.add_argument("--network", default="", help="network id (needed for --list)")
     ap.add_argument("--bind", default="0.0.0.0:0", metavar="HOST:PORT", help="UDP address to bind (default any port)")
+    ap.add_argument("--identity", help="persistent identity key path for a long-running bootstrap node")
     ap.add_argument("--list", action="store_true", help="join, print the live peers of --network, and exit")
     args = ap.parse_args(argv)
     boot = [parse_addr(a) for a in args.bootstrap] + [a for a in load_bootstrap() if a not in args.bootstrap]
-    node = DhtNode(Identity.generate(), bind=parse_addr(args.bind, allow_zero_port=True), bootstrap=boot, network_id=args.network)
+    node = DhtNode(Identity.load_or_create(args.identity) if args.identity else Identity.generate(), bind=parse_addr(args.bind, allow_zero_port=True), bootstrap=boot, network_id=args.network)
     node.start()
     try:
         if args.list:
