@@ -7,9 +7,9 @@ identity. Inference, token verification, activation codecs, failover, and gossip
 continue to use the existing Common RPC protocol. QUIC streams are encrypted,
 and Iroh automatically attempts a direct route or uses its relay infrastructure.
 
-The gateway's directory must be redeployed with the updated URL validation
-before relying on automatic discovery through it. The directory is not an
-inference relay. Explicit Iroh seeds work independently of the Common directory
+The default rendezvous directory is https://common-dev-discovery.onrender.com;
+set COMMONNET_GATEWAY to override it, or to off to disable it. The directory
+is not an inference relay. Explicit Iroh seeds work independently of the Common directory
 (`join --network iroh://<peer-key>` with a reachable peer). Iroh's N0 preset
 still uses Iroh's address lookup and relays; this is not infrastructure-free.
 DHT discovery remains separate from Iroh transport; normal nodes still use configured DHT bootstrap contacts.

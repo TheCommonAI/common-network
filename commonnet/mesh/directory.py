@@ -14,7 +14,7 @@ import urllib.request
 
 from commonnet.mesh import records as rec
 
-DEFAULT_GATEWAY = "https://gateway-production-b820.up.railway.app"
+DEFAULT_GATEWAY = "https://common-dev-discovery.onrender.com"
 GATEWAY_ENV = "COMMONNET_GATEWAY"
 _OFF = ("off", "none", "no", "0", "false")
 MAX_REPLY = 512 * 1024

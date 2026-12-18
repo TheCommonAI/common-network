@@ -290,7 +290,7 @@ class JoinDisplay:
         return subprocess.CompletedProcess(command, code)
 
 
-DEFAULT_GATEWAY = "https://gateway-production-b820.up.railway.app"  # commonnet/mesh/directory.py; a test keeps them equal
+DEFAULT_GATEWAY = "https://common-dev-discovery.onrender.com"  # commonnet/mesh/directory.py; a test keeps them equal
 GATEWAY_ENV = "COMMONNET_GATEWAY"
 PYPI_INDEX = "https://pypi.org/simple/"
 MIN_FREE_DISK_GIB = 8.0

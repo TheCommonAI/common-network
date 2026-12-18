@@ -2,7 +2,7 @@
 
 ![Common.](assets/common-banner.png)
 
-**v0.5.2 Beta** · [Release notes](RELEASE-v0.5.2.md)
+**v0.5 Beta** · [Release notes](RELEASE-v0.5.md)
 
 Common is an open, peer-to-peer network for running a language model across multiple computers. Instead of requiring every machine to hold the whole model, each participating peer downloads and serves a window of consecutive model layers. A request is processed by routing it through peers that collectively cover the model.
 
@@ -50,10 +50,6 @@ common status
 ```
 
 The local OpenAI-compatible API is available at `http://127.0.0.1:11440/v1` while the node is running. Any OpenAI-compatible client can use that endpoint.
-
-The same server hosts a chat page at `http://127.0.0.1:11440/` (loopback browsers only) that renders **artifacts**: charts, tables, forms, calculators, dashboards, diagrams, documents and small interactive pages the model writes alongside its prose. Any API client can opt in by sending `"artifacts": true` with a chat request — completed artifacts arrive as `{"artifact": ...}` stream deltas, or in `message.artifacts` on batch replies, schema-validated and sandboxed so model output can never reach the network, your files, or the host page. `common ask` and `common-chat` notice artifacts from the terminal. `COMMONNET_ARTIFACTS=0` (or `--no-artifacts`) turns the feature and the page off. See [docs/artifacts.md](docs/artifacts.md).
-
-Nanbeige can search automatically in its default chat mode. Try `common ask "Search the web for the latest Python release and link the release notes."` The local chat API sends the model's search query to DuckDuckGo and gives Nanbeige up to four result snippets to answer from. It needs internet access and uses no API key. To turn search off, send `"web_search": false` in the API request or set `COMMONNET_WEB_SEARCH=0` in the chat service environment.
 
 `common join --check` is a read-only preflight: it checks the platform, memory, disk and required network access without installing or downloading anything. The first actual join sets up its private runtime and downloads the selected layer weights. Joining runs in the background by default, recovers from crashes, and resumes at login. Use `common leave` to stop, or `common join --foreground` for a terminal session that ends with Ctrl+C.
 
@@ -177,7 +173,7 @@ Presets 1–2 target Qwen3-8B, presets 3–6 target Qwen3.5-35B-A3B, and preset 
 
 Compatible routes send token IDs at the edges and hidden states between peers. Intermediate activations are compressed to int8 by default (one scale per group of 64 values); this is lossy compression. Older peers can use the compatible legacy path. See [docs/token-id-chain.md](docs/token-id-chain.md) and [docs/network-contract.md](docs/network-contract.md).
 
-Peers normally connect without router configuration or port forwarding. HTTPS/tunnel connectivity is available as a fallback, while compatible peers can establish direct WebRTC data channels through NAT traversal. Direct connectivity is not guaranteed on every network. See [docs/automatic-connectivity.md](docs/automatic-connectivity.md).
+Peers normally connect using encrypted Iroh QUIC without router configuration or port forwarding. Iroh attempts direct connectivity and automatically uses its public relays if necessary. The Common rendezvous directory only exchanges signed peer records; it does not carry inference traffic. See [docs/automatic-connectivity.md](docs/automatic-connectivity.md).
 
 ## Hardware and performance
 
@@ -225,7 +221,6 @@ Useful starting points:
 
 - [Layer network guide](docs/layer-network.md)
 - [Network design contract](docs/network-contract.md)
-- [Artifacts](docs/artifacts.md)
 - [Token-ID chain](docs/token-id-chain.md)
 - [Bonsai model manifests](docs/bonsai-networks.md)
 - [Security notes](SECURITY.md)

@@ -1,5 +1,8 @@
 # Automatic peer connectivity
 
+Normal joins now use [Iroh transport](iroh-transport.md) by default. The
+HTTPS/WebRTC behaviour below applies to the explicit legacy transport.
+
 Run `common join`. No router login, port forwarding, or firewall editing is part
 of the normal joining flow.
 
