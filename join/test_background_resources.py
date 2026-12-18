@@ -113,7 +113,7 @@ class DirectLauncherCompatibility(unittest.TestCase):
                 mock.patch.object(join, "run_network_member") as foreground, \
                 mock.patch.object(join, "print"):
             join.main()
-        foreground.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=False)
+        foreground.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=False)
         install.assert_not_called()
 
     def test_foreground_opts_out_of_service_and_background_controls(self):
@@ -123,7 +123,7 @@ class DirectLauncherCompatibility(unittest.TestCase):
                 mock.patch.object(join, "run_network_member") as foreground, \
                 mock.patch.object(join, "print"):
             join.main()
-        foreground.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=False)
+        foreground.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=False)
         install.assert_not_called()
 
     def test_service_command_runs_foreground_without_reinstalling_itself(self):

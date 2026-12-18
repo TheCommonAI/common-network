@@ -1654,6 +1654,22 @@ def _read_layer_status() -> tuple[dict | None, str]:
 
 
 def _get_json(url: str, timeout: float = 4.0):
+    if url.startswith("iroh://"):
+        origin, _, path = url[7:].partition("/")
+        runtime = INSTALL_DIR / "runtime-venv"
+        python = runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        source = INSTALL_DIR / "commonnet-src"
+        if not python.is_file() or not source.is_dir():
+            raise OSError("join the network once to install Iroh")
+        code = ("import json,sys; sys.path.insert(0, sys.argv[1]); "
+                "from commonnet.mesh.gossip import _request; "
+                "print(json.dumps(_request('GET', sys.argv[2], sys.argv[3], None, float(sys.argv[4]))))")
+        try:
+            result = subprocess.run([str(python), "-c", code, str(source), "iroh://" + origin, "/" + path,
+                                     str(timeout)], capture_output=True, text=True, timeout=timeout + 30, check=True)
+            return json.loads(result.stdout)
+        except (subprocess.SubprocessError, ValueError) as exc:
+            raise OSError("Iroh seed is unavailable") from exc
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -1667,7 +1683,7 @@ def _layer_seeds() -> list[str]:
         data = _get_json(LAYER_SEEDS_URL, timeout=4)
     except (OSError, ValueError):
         return []
-    return [u.rstrip("/") for u in (data.get("seeds") or []) if isinstance(u, str) and u.startswith(("http://", "https://"))]
+    return [u.rstrip("/") for u in (data.get("seeds") or []) if isinstance(u, str) and u.startswith(("http://", "https://", "iroh://"))]
 
 
 def _stage_coverage(stages: list, peers: list) -> list[int]:

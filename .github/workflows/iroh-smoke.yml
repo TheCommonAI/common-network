@@ -1,0 +1,26 @@
+name: Iroh native smoke test
+on:
+  push:
+    branches: [iroh-rollout, main]
+    paths:
+      - 'commonnet/**'
+      - 'gateway/app/directory.py'
+      - '.github/workflows/iroh-smoke.yml'
+  workflow_dispatch:
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      COMMON_TEST_IROH_LIVE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install iroh==1.2.0 cryptography numpy fastapi httpx
+      - run: python -m unittest commonnet.tests.test_iroh_transport commonnet.tests.test_mesh_records

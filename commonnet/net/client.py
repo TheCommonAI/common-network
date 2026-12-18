@@ -135,8 +135,12 @@ class Unreachable(BlockError):
 
 
 def _join_url(endpoint: str, path: str) -> str:
-    if not isinstance(endpoint, str) or not endpoint.startswith(("http://", "https://")):
-        raise ValueError(f"endpoint must be an http(s) URL, got {endpoint!r}")
+    if not isinstance(endpoint, str) or not endpoint.startswith(("http://", "https://", "iroh://")):
+        raise ValueError(f"endpoint must be an http(s) or Iroh URL, got {endpoint!r}")
+    if endpoint.startswith("iroh://"):
+        from commonnet.net.iroh_transport import is_url
+        if not is_url(endpoint):
+            raise ValueError("invalid Iroh endpoint ID")
     return endpoint.rstrip("/") + path
 
 
@@ -349,6 +353,8 @@ class BlockClient:
         """{"transport": "direct (webrtc)" | "tunnel" | "https" | "local", "last_failure": str | None} for one peer."""
         if is_local_endpoint(endpoint):
             return {"transport": "local", "last_failure": None}
+        if endpoint.startswith("iroh://"):
+            return {"transport": "iroh (direct or relay)", "last_failure": None}
         parts = urllib.parse.urlsplit(endpoint)
         host = parts.hostname or ""
         try:
@@ -558,6 +564,16 @@ class BlockClient:
 
     def _once(self, method: str, parts, path: str, data, headers: dict, timeout: float):
         """One request, over the kept connection when there is one. Returns (status, reason, raw, reused, server_ms)."""
+        if parts.scheme == "iroh":
+            from commonnet.net.iroh_transport import runtime
+            resources.bandwidth.consume(len(data or b""))
+            reply = runtime().request("iroh://" + parts.netloc, method, path,
+                                      json.loads(data) if data is not None else None, self.token, timeout)
+            raw = json.dumps(reply["body"], separators=(",", ":")).encode("utf-8")
+            if len(raw) > self.max_request_bytes:
+                raise OSError("Iroh response exceeds payload limit")
+            resources.bandwidth.consume(len(raw))
+            return reply["status"], "", raw, True, reply.get("server_ms")
         key = (parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         for _ in range(2):
@@ -648,7 +664,7 @@ class BlockClient:
                 self.timings.append({
                     "path": path, "status": status, "reused": reused,
                     "total_ms": (time.perf_counter() - started) * 1000, "server_ms": server_ms,
-                    "bytes_out": len(data or b""), "bytes_in": len(raw), "transport": "http"})
+                    "bytes_out": len(data or b""), "bytes_in": len(raw), "transport": "iroh" if parts.scheme == "iroh" else "http"})
                 if status >= 400:
                     message = _error_text(raw, status_reason)
                     if status not in RETRY_STATUSES:

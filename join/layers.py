@@ -839,6 +839,15 @@ def run(network: str | None, extra: list[str] | None = None, *, dry_run: bool = 
             log(f"warning: {c.name}: {c.detail}. {c.fix}".rstrip())
     source = ensure_source(env, dry_run=dry_run, log=log)
     python = ensure_runtime(kind, source=source, run=run_cmd, dry_run=dry_run, log=log)
+    if "--iroh" in (extra or ()):
+        # Existing environments only need the small Iroh wheel, not a model runtime reinstall.
+        probe = [str(python), "-c", "import iroh, importlib.metadata; assert importlib.metadata.version('iroh') == '1.2.0'"]
+        if dry_run:
+            log("would install iroh==1.2.0 if missing")
+        elif run_cmd(probe, capture_output=True).returncode != 0:
+            log("installing Iroh peer transport...")
+            if run_cmd([str(python), "-m", "pip", "install", "iroh==1.2.0"]).returncode != 0:
+                raise LayersError("Iroh installation failed; use --no-direct for the legacy tunnel.")
     command = build_command(python, network, extra, source=source)
     if dry_run:
         log("would run: " + " ".join(command))

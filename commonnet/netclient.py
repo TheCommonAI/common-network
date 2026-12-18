@@ -104,7 +104,7 @@ class Network:
     @classmethod
     def from_spec(cls, spec: str, **kw) -> "Network":
         """`spec` is a peer URL (the manifest is fetched from it) or a manifest file (it lists its own seeds)."""
-        if spec.startswith(("http://", "https://")):
+        if spec.startswith(("http://", "https://", "iroh://")):
             return cls(seeds=[spec], **kw)
         manifest = Manifest.load(spec)
         return cls(seeds=list(manifest.seeds), manifest=manifest, **kw)

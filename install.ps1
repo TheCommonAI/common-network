@@ -8,8 +8,7 @@
 #   irm https://raw.githubusercontent.com/TheCommonAI/common-network/main/install.ps1 | iex )
 #
 # Installs `common` (ask / join / status / …), `common-chat`, and `common-join`,
-# plus cloudflared if it is missing (other peers reach this machine through a
-# Cloudflare quick tunnel). Python is downloaded automatically when needed.
+# Iroh is installed on first join. Python is downloaded automatically when needed.
 #
 # The wrappers run python with -u (unbuffered). Windows block-buffers Python's
 # stdout when it goes through a .cmd wrapper, which puts printed output out of
@@ -105,39 +104,29 @@ set PATH=$BinDir;%PATH%
 Set-Content -Path "$BinDir\common.cmd" -Value $commonWrapper
 Set-Content -Path "$BinDir\cmn.cmd" -Value $commonWrapper
 
-# --- common-join (needs cloudflared; fetches its own runtime and weights) ---
-$joinInstalled = $false
+# --- common-join (fetches its own Iroh runtime and weights) ---
 
-$cloudflared = Get-Command cloudflared -ErrorAction SilentlyContinue
-if (-not $cloudflared -and -not (Test-Path "$BinDir\cloudflared.exe")) {
-    Write-Host "Installing cloudflared..."
-    $cfUrl = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
-    Invoke-WebRequest -Uri $cfUrl -OutFile "$BinDir\cloudflared.exe"
-}
+# Iroh is installed by the private model runtime on first join.
+Write-Host "Downloading the join script..."
+Invoke-WebRequest -Uri "$Raw/join/join.py" -OutFile "$InstallDir\join.py"
+# These two are imported by join.py as siblings, so they are not optional --
+# and because they are imported at first use rather than at the top of
+# join.py, a missing one would not be noticed until the node had already
+# started. runtime.py is the newest of the three: it fetches the llama.cpp
+# runtime and the weights, and machines installed before it existed get it
+# through join.py's own self-update. Fetching it here as well costs one
+# request and saves that round-trip on a fresh install.
+Invoke-WebRequest -Uri "$Raw/join/worker.py" -OutFile "$InstallDir\worker.py"
+Invoke-WebRequest -Uri "$Raw/join/runtime.py" -OutFile "$InstallDir\runtime.py"
+# layers.py runs `common join --network` (the decentralised layer network).
+Invoke-WebRequest -Uri "$Raw/join/layers.py" -OutFile "$InstallDir\layers.py"
 
-if ($cloudflared -or (Test-Path "$BinDir\cloudflared.exe")) {
-    Write-Host "Downloading the join script..."
-    Invoke-WebRequest -Uri "$Raw/join/join.py" -OutFile "$InstallDir\join.py"
-    # These two are imported by join.py as siblings, so they are not optional --
-    # and because they are imported at first use rather than at the top of
-    # join.py, a missing one would not be noticed until the node had already
-    # started. runtime.py is the newest of the three: it fetches the llama.cpp
-    # runtime and the weights, and machines installed before it existed get it
-    # through join.py's own self-update. Fetching it here as well costs one
-    # request and saves that round-trip on a fresh install.
-    Invoke-WebRequest -Uri "$Raw/join/worker.py" -OutFile "$InstallDir\worker.py"
-    Invoke-WebRequest -Uri "$Raw/join/runtime.py" -OutFile "$InstallDir\runtime.py"
-    # layers.py runs `common join --network` (the decentralised layer network).
-    Invoke-WebRequest -Uri "$Raw/join/layers.py" -OutFile "$InstallDir\layers.py"
-
-    $joinWrapper = @"
+$joinWrapper = @"
 @echo off
 set PATH=$BinDir;%PATH%
 "$PythonExe" -u "$InstallDir\join.py" %*
 "@
-    Set-Content -Path "$BinDir\common-join.cmd" -Value $joinWrapper
-    $joinInstalled = $true
-}
+Set-Content -Path "$BinDir\common-join.cmd" -Value $joinWrapper
 
 # --- PATH setup ---
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -150,18 +139,11 @@ Write-Host ""
 Write-Host "Common v0.5.2 Beta is installed. Open a new terminal, then run:"
 Write-Host ""
 Write-Host "    common join --check  # can this machine join? checks only"
-if ($joinInstalled) {
-    Write-Host "    common join          # start your background node and tray"
-    Write-Host "    common ask `"...`"     # ask the network (needs join running)"
-    Write-Host ""
-    Write-Host "(The first join sets up a private Python environment and downloads"
-    Write-Host " only the layers this machine will serve.)"
-} else {
-    Write-Host "    (common-join was skipped because cloudflared could not be installed."
-    Write-Host "     Install it from https://developers.cloudflare.com/cloudflare-one/"
-    Write-Host "     connections/connect-networks/downloads/ and re-run this installer:"
-    Write-Host "     other peers reach this machine through a Cloudflare tunnel.)"
-}
+Write-Host "    common join          # start your background node and tray"
+Write-Host "    common ask `"...`"     # ask the network (needs join running)"
+Write-Host ""
+Write-Host "(The first join sets up a private Python environment and downloads"
+Write-Host " only the layers this machine will serve.)"
 Write-Host ""
 
 # A one-use Adelaide ticket is supplied by the website waitlist installer.

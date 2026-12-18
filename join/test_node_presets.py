@@ -15,7 +15,7 @@ class PresetFlags(unittest.TestCase):
             with self.subTest(flags=flags), mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", *flags]), \
                     mock.patch.object(join, "run_network_member") as run, mock.patch("builtins.print"):
                 join.main()
-                run.assert_called_once_with(None, ["--api", "11440", "--nodes", str(count), "--auto-direct"], debug=False)
+                run.assert_called_once_with(None, ["--api", "11440", "--nodes", str(count), "--iroh"], debug=False)
 
     def test_conflicting_and_out_of_range_counts_are_refused(self):
         for flags in (["--7", "--network", "qwen3-8b"], ["--1", "--2"], ["--nodes", "8"],

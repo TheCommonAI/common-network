@@ -9,8 +9,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/TheCommonAI/common-network/main/install.sh | sh )
 #
 # Installs `common` (ask / join / status / …), `common-chat`, and `common-join`,
-# plus cloudflared if it is missing (other peers reach this machine through a
-# Cloudflare quick tunnel). Python is downloaded automatically when needed.
+# Iroh is installed on first join. Python is downloaded automatically when needed.
 set -euo pipefail
 
 REPO="TheCommonAI/common-network"
@@ -113,56 +112,25 @@ chmod +x "$INSTALL_DIR/common.py"
 write_wrapper "$INSTALL_DIR/common.py" "$BIN_DIR/common"
 ln -sf "$BIN_DIR/common" "$BIN_DIR/cmn"
 
-# --- common-join (needs cloudflared; fetches its own runtime and weights) ---
-JOIN_INSTALLED=0
+# --- common-join (fetches its own Iroh runtime and weights) ---
 
-# cloudflared
-if ! command -v cloudflared >/dev/null 2>&1 && [ ! -x "$BIN_DIR/cloudflared" ]; then
-  echo "Installing cloudflared (opens the free tunnel to your machine)..."
-  if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
-    brew install cloudflared
-  elif [ "$OS" = "Darwin" ]; then
-    case "$ARCH" in
-      arm64) CF_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz" ;;
-      *)     CF_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz" ;;
-    esac
-    TMP_TGZ="$(mktemp)"
-    curl -fsSL "$CF_URL" -o "$TMP_TGZ"
-    tar -xzf "$TMP_TGZ" -C "$BIN_DIR"
-    rm -f "$TMP_TGZ"
-    chmod +x "$BIN_DIR/cloudflared"
-  elif [ "$OS" = "Linux" ]; then
-    case "$ARCH" in
-      x86_64)        CF_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" ;;
-      aarch64|arm64) CF_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64" ;;
-      *) echo "Unsupported architecture: $ARCH. Skipping common-join — install cloudflared manually: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/" ;;
-    esac
-    if [ -n "${CF_URL:-}" ]; then
-      curl -fsSL "$CF_URL" -o "$BIN_DIR/cloudflared"
-      chmod +x "$BIN_DIR/cloudflared"
-    fi
-  fi
-fi
+# Iroh is installed by the private model runtime on first join.
+echo "Downloading the join script..."
+curl -fsSL "$RAW/join/join.py" -o "$INSTALL_DIR/join.py"
+chmod +x "$INSTALL_DIR/join.py"
+# These two are imported by join.py as siblings, so they are not optional --
+# and because they are imported at first use rather than at the top of
+# join.py, a missing one would not be noticed until the node had already
+# started. runtime.py is the newest of the three: it fetches the llama.cpp
+# runtime and the weights, and machines installed before it existed get it
+# through join.py's own self-update. Fetching it here as well costs one
+# request and saves that round-trip on a fresh install.
+curl -fsSL "$RAW/join/worker.py" -o "$INSTALL_DIR/worker.py"
+curl -fsSL "$RAW/join/runtime.py" -o "$INSTALL_DIR/runtime.py"
+# layers.py runs `common join --network` (the decentralised layer network).
+curl -fsSL "$RAW/join/layers.py" -o "$INSTALL_DIR/layers.py"
 
-if command -v cloudflared >/dev/null 2>&1 || [ -x "$BIN_DIR/cloudflared" ]; then
-  echo "Downloading the join script..."
-  curl -fsSL "$RAW/join/join.py" -o "$INSTALL_DIR/join.py"
-  chmod +x "$INSTALL_DIR/join.py"
-  # These two are imported by join.py as siblings, so they are not optional --
-  # and because they are imported at first use rather than at the top of
-  # join.py, a missing one would not be noticed until the node had already
-  # started. runtime.py is the newest of the three: it fetches the llama.cpp
-  # runtime and the weights, and machines installed before it existed get it
-  # through join.py's own self-update. Fetching it here as well costs one
-  # request and saves that round-trip on a fresh install.
-  curl -fsSL "$RAW/join/worker.py" -o "$INSTALL_DIR/worker.py"
-  curl -fsSL "$RAW/join/runtime.py" -o "$INSTALL_DIR/runtime.py"
-  # layers.py runs `common join --network` (the decentralised layer network).
-  curl -fsSL "$RAW/join/layers.py" -o "$INSTALL_DIR/layers.py"
-
-  write_wrapper "$INSTALL_DIR/join.py" "$BIN_DIR/common-join"
-  JOIN_INSTALLED=1
-fi
+write_wrapper "$INSTALL_DIR/join.py" "$BIN_DIR/common-join"
 
 # --- PATH setup ---
 SHELL_RC=""
@@ -180,17 +148,11 @@ echo ""
 echo "Common v0.5.2 Beta is installed. Open a new terminal, then run:"
 echo ""
 echo "    common join --check  # can this machine join? checks only"
-if [ "$JOIN_INSTALLED" = "1" ]; then
-  echo "    common join          # start your background node and tray"
-  echo "    common ask \"...\"     # ask the network (needs join running)"
-  echo ""
-  echo "(The first join sets up a private Python environment and downloads"
-  echo " only the layers this machine will serve.)"
-else
-  echo "    (common-join was skipped because cloudflared could not be installed."
-  echo "     Install it from the URL above and re-run this installer: other"
-  echo "     peers reach this machine through a Cloudflare tunnel.)"
-fi
+echo "    common join          # start your background node and tray"
+echo "    common ask \"...\"     # ask the network (needs join running)"
+echo ""
+echo "(The first join sets up a private Python environment and downloads"
+echo " only the layers this machine will serve.)"
 echo ""
 echo "(common-chat / common-join still work if you already use those names)"
 echo ""

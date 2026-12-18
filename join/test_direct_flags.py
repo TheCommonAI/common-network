@@ -15,7 +15,7 @@ GLOBAL = "93.184.216.34"
 class DirectFlags(unittest.TestCase):
     def test_without_direct_nothing_is_added(self):
         off = argparse.Namespace(network="", no_update=True, api=None, layers=None, direct=False, bootstrap=[])
-        self.assertEqual(join._direct_flags(off), ["--auto-direct"])   # plain join tries direct, falls back to the tunnel
+        self.assertEqual(join._direct_flags(off), ["--iroh"])   # plain join uses Iroh
         self.assertEqual(join._direct_flags(argparse.Namespace(direct=False, no_direct=True)), ["--no-rtc"])
         self.assertEqual(join._service_argv(off)[-1], "--network")
         self.assertNotIn("--direct", join._service_argv(off))
@@ -32,7 +32,7 @@ class DirectFlags(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--auto-direct", "--network"]), \
                 mock.patch.object(join, "run_network_member") as run:
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=False)
+        run.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=False)
 
     def test_tunnel_only_service_restart_reaches_the_node_flag(self):
         off = argparse.Namespace(network="", no_update=True, api=None, layers=None,

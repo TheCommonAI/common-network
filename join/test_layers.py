@@ -532,7 +532,7 @@ class JoinFlag(unittest.TestCase):
                 mock.patch.object(sys, "stdout", output), \
                 mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--debug"]):
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=True)
+        run.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=True)
         self.assertEqual(output.getvalue().count(join.BANNER), 1)
 
     def test_api_is_only_valid_with_the_layer_network(self):
@@ -550,7 +550,7 @@ class JoinFlag(unittest.TestCase):
                 mock.patch.object(join, "announce_layer_first"), \
                 mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--api"]):
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=False)
+        run.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=False)
 
     def test_api_is_passed_to_the_node(self):
         for argv, expected in ((["--network"], ["--api", "11440", "--auto-direct"]), (["--network", "--no-api"], ["--auto-direct"]),
@@ -566,7 +566,7 @@ class JoinFlag(unittest.TestCase):
         with mock.patch.object(join, "run_network_member") as run, \
                 mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--network", "--layers", "27-36"]):
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--layers", "27-36", "--auto-direct"], debug=False)
+        run.assert_called_once_with(None, ["--api", "11440", "--layers", "27-36", "--iroh"], debug=False)
         import argparse
         args = argparse.Namespace(network="", api=11440, layers="27-36", no_update=False)
         self.assertIn("--layers=27-36", join._service_argv(args))
@@ -575,11 +575,11 @@ class JoinFlag(unittest.TestCase):
         with mock.patch.object(join, "run_network_member") as run, \
                 mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--network", "--local-front", "auto"]):
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--local-front", "auto", "--auto-direct"], debug=False)
+        run.assert_called_once_with(None, ["--api", "11440", "--local-front", "auto", "--iroh"], debug=False)
         with mock.patch.object(join, "run_network_member") as run, \
                 mock.patch.object(sys, "argv", ["join.py", "--no-update", "--foreground", "--network"]):
             join.main()
-        run.assert_called_once_with(None, ["--api", "11440", "--auto-direct"], debug=False)   # off by default: nothing passed
+        run.assert_called_once_with(None, ["--api", "11440", "--iroh"], debug=False)   # off by default: nothing passed
         import argparse
         args = argparse.Namespace(network="", api=11440, local_front="9", no_update=False)
         self.assertIn("--local-front=9", join._service_argv(args))

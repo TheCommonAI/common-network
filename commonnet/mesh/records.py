@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -92,6 +93,12 @@ class Identity:
             f.write(_b64e(raw))
         return identity
 
+    def iroh_seed(self) -> bytes:
+        """Domain-separated transport key, stable across restarts."""
+        raw = self._key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                      serialization.NoEncryption())
+        return hashlib.sha256(b"commonnet-iroh-v1\0" + raw).digest()
+
     def sign_record(self, fields: dict, *, now: float | None = None) -> dict:
         """A signed record from the caller's fields.
 
@@ -147,8 +154,8 @@ def check_shape(record: dict) -> None:
         raise RecordError("unknown state")
     url = record["url"]
     if url is not None and (not isinstance(url, str) or len(url) > MAX_URL_CHARS
-                            or not url.startswith(("http://", "https://"))):
-        raise RecordError("url must be an http(s) URL or null")
+                            or not (url.startswith(("http://", "https://")) or re.fullmatch(r"iroh://[0-9a-f]{64}", url))):
+        raise RecordError("url must be an http(s) or Iroh endpoint URL or null")
     if len(record["token"]) > MAX_TOKEN_CHARS:
         raise RecordError("token is too long")
     window = record["window"]
@@ -195,6 +202,8 @@ def is_direct_url(url) -> bool:
 
 def route_kind(url) -> str:
     """How a peer is reached, for people: "direct" (pinned https://IP), "tunnel" (https hostname) or "plain" (http)."""
+    if isinstance(url, str) and re.fullmatch(r"iroh://[0-9a-f]{64}", url):
+        return "iroh"
     if is_direct_url(url):
         return "direct"
     return "tunnel" if isinstance(url, str) and url.startswith("https://") else "plain"

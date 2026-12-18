@@ -265,7 +265,7 @@ def fetch_default_seeds(environ=None, opener=None) -> list[str]:
     try:
         with (opener or urllib.request.urlopen)(url, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        found = [u for u in data.get("seeds", []) if isinstance(u, str) and re.match(r"^https?://", u)]
+        found = [u for u in data.get("seeds", []) if isinstance(u, str) and re.match(r"^(?:https?|iroh)://", u)]
         return found
     except (OSError, ValueError, AttributeError):
         return []
@@ -292,7 +292,7 @@ def resolve_network(network: str | None, seeds: list[str], environ=None) -> tupl
             seeds = fetch_default_seeds(environ)
     if network in NETWORK_MODELS:
         network = str(DEFAULT_MANIFEST.parent / NETWORK_MODELS[network])
-    if re.match(r"^https?://", network):
+    if re.match(r"^(?:https?|iroh)://", network):
         manifest = fetch_manifest(network)
         seeds = [network] + [s for s in seeds if s != network]
     else:
@@ -396,9 +396,11 @@ class Node:
                  status: StatusFile | None = None, status_s: float = STATUS_SECONDS,
                  api_port: int | None = None, api_backend=None, no_draft: bool = False,
                  fixed_window: tuple[int, int] | None = None,
-                 direct=None, state_dir=None, decider=None, gateway=None, local_front=None, dht_bootstrap=(), dht_port=None, directory_fallback=True):
+                 direct=None, state_dir=None, decider=None, gateway=None, local_front=None, dht_bootstrap=(), dht_port=None, iroh=False, directory_fallback=True):
         # direct (a commonnet.direct.DirectConfig) turns on direct mode: DHT discovery, a TLS block server on a
         # public address, no tunnel unless the node proves unreachable. None (the default) changes nothing.
+        self.iroh = bool(iroh)
+        self._iroh_runtime = None
         self.direct, self.state_dir, self._decider = direct, state_dir, decider
         self.dht_bootstrap = list(dht_bootstrap)
         self.dht_port = dht_port
@@ -426,7 +428,7 @@ class Node:
         self.cpu_dtype = None
         if hardware.backend == "cpu" and not os.environ.get("COMMONNET_DTYPE"):
             self.cpu_dtype, self.hw = choose_cpu_dtype(manifest, hardware, cpu_has_fast_bf16())
-        self.port, self.stub, self.use_tunnel, self.advertise = port, stub, tunnel, advertise
+        self.port, self.stub, self.use_tunnel, self.advertise = port, stub, tunnel and not self.iroh, advertise
         self.log = log
         self._listed: bool | None = None
         self._open_tunnel = tunnel_opener
@@ -563,6 +565,9 @@ class Node:
         return record
 
     def _log_direct_capability(self) -> None:
+        if self.iroh:
+            self.log("peer transport: Iroh QUIC (automatic direct connection or encrypted relay)")
+            return
         try:
             from commonnet.net import rtc
             self.log(rtc.join_summary(os.environ.get("COMMONNET_RTC", "1") != "0"))
@@ -582,6 +587,13 @@ class Node:
         if self._status is not None:
             self.write_status()
             self._spawn(self._status_loop, "node-status")
+        if self.iroh:
+            from commonnet.net.iroh_transport import runtime
+            try:
+                self._iroh_runtime = runtime(self.identity.iroh_seed())
+            except Exception as exc:
+                raise NodeError(f"Iroh startup failed: {exc}. Try common join --no-direct to use the legacy tunnel.") from exc
+            self.log("Iroh endpoint: " + self._iroh_runtime.url)
         self._ensure_dht()
         if self._needs_directory():
             self._learn_directory()
@@ -640,6 +652,10 @@ class Node:
                 pass
             self.local_front = None
         self._teardown_server()
+        if self._iroh_runtime is not None:
+            from commonnet.net.iroh_transport import shutdown
+            shutdown()
+            self._iroh_runtime = None
         self._close_tunnel()
         self._stop_direct()
         for t in self._threads:
@@ -823,11 +839,17 @@ class Node:
         if try_direct and self.direct is not None and self._serve_direct(block):
             return
         server = BlockServer(block, port=self.port, token=self.token, extra_handlers=self.handlers(),
-                             on_session_close=self.metrics.record_stage).start()
+                             on_session_close=self.metrics.record_stage, rtc_enabled=not self.iroh).start()
         with self._lock:
             self._block, self.server = block, server
             self.port = server.port
-        if self.use_tunnel:
+        if self.iroh:
+            self._iroh_runtime.server = server
+            with self._lock:
+                self.url = self._iroh_runtime.url
+                from commonnet.net.client import register_local_endpoint
+                register_local_endpoint(self.url)
+        elif self.use_tunnel:
             if self._tunnel_proc is None:
                 self._start_tunnel()
         else:
@@ -1044,6 +1066,8 @@ class Node:
             dht.stop()
 
     def _teardown_server(self) -> None:
+        if self._iroh_runtime is not None:
+            self._iroh_runtime.server = None
         with self._lock:
             server, block = self.server, self._block
             self.server = self._block = None
@@ -1573,6 +1597,7 @@ def build_parser() -> argparse.ArgumentParser:
                         f"and has the memory. Default auto; use off to disable (or set {localfront.ENV})")
     p.add_argument("--identity-dir", type=Path, help="where this peer's key lives (default: ~/.common-network/net/<network>)")
     p.add_argument("--stub", action="store_true", help="serve an identity block with no weights (tests)")
+    p.add_argument("--iroh", action="store_true", help="use Iroh QUIC peer transport (default for common join)")
     p.add_argument("--no-tunnel", action="store_true", help="do not open a tunnel; publish --advertise or the loopback URL")
     p.add_argument("--no-rtc", action="store_true", help="disable automatic WebRTC peer links; use HTTP/tunnels only")
     p.add_argument("--advertise", metavar="URL", help="with --no-tunnel: the URL to publish")
@@ -1661,6 +1686,8 @@ def _main(args) -> int:
     status.write(blank_status("starting"))
     try:
         direct = direct_config(args)
+        if args.iroh and (direct is not None or args.no_tunnel or args.advertise):
+            raise NodeError("--iroh cannot combine with direct TLS or --no-tunnel")
         from commonnet.presets import model_for_nodes, placement_manifest
         selected = model_for_nodes(args.nodes) if args.nodes is not None else args.network
         manifest, seeds = resolve_network(selected, args.seed)
@@ -1699,7 +1726,7 @@ def _main(args) -> int:
     gateway = mesh_directory.gateway_url(default=None if args.stub else mesh_directory.DEFAULT_GATEWAY)
     node = Node(manifest, seeds, identity, hardware, port=args.port, stub=args.stub, tunnel=not args.no_tunnel,
                 advertise=args.advertise, status=status, api_port=args.api, no_draft=args.no_draft, fixed_window=fixed_window,
-                direct=direct, state_dir=directory, gateway=gateway, local_front=local_front,
+                direct=direct, state_dir=directory, gateway=gateway, local_front=local_front, iroh=args.iroh,
                 dht_bootstrap=args.bootstrap, dht_port=args.dht_port, directory_fallback=not args.dht_only)
 
     def leave(signum, frame):

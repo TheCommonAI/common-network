@@ -108,6 +108,15 @@ def manifest_body(manifest: Manifest) -> dict:
 # --- talking to another peer ------------------------------------------------------------------
 
 def _request(method: str, url: str, path: str, body: dict | None, timeout: float, context=None):
+    if url.startswith("iroh://"):
+        from commonnet.net.iroh_transport import runtime
+        try:
+            reply = runtime().request(url, method, path, body, None, timeout)
+            if reply["status"] != 200:
+                raise GossipError(f"{method} {path} answered {reply['status']}")
+            return reply["body"]
+        except (OSError, ValueError) as exc:
+            raise GossipError(str(exc)) from exc
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise GossipError(f"not an http(s) URL: {url!r}")

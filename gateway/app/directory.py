@@ -14,6 +14,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import threading
@@ -109,7 +110,7 @@ def verify(rec) -> str | None:
             if not isinstance(rec[k], str):
                 return "malformed"
         url = rec["url"]
-        if url is not None and (not isinstance(url, str) or len(url) > 512 or not url.startswith(("http://", "https://"))):
+        if url is not None and (not isinstance(url, str) or len(url) > 512 or not (url.startswith(("http://", "https://")) or re.fullmatch(r"iroh://[0-9a-f]{64}", url))):
             return "bad url"
         if len(rec["token"]) > 256 or len(rec["network"]) > 128 or len(rec["backend"]) > 128:
             return "too long"

@@ -49,11 +49,15 @@ def check_hop(value, *, allow_private: bool = False) -> dict:
         port = parts.port
     except ValueError:
         raise protocol.ProtocolError("invalid chain origin") from None
-    if (parts.scheme not in (("http", "https") if allow_private else ("https",))
+    if (parts.scheme not in (("http", "https", "iroh") if allow_private else ("https", "iroh"))
             or not parts.hostname or parts.username is not None or parts.password is not None
             or parts.path not in ("", "/") or parts.query or parts.fragment
             or (port is not None and not 1 <= port <= 65535)):
         raise protocol.ProtocolError("chain hop must be an HTTPS origin without credentials or a path")
+    if parts.scheme == "iroh":
+        from commonnet.net.iroh_transport import is_url
+        if not is_url(url):
+            raise protocol.ProtocolError("invalid Iroh endpoint ID")
     # Numeric private/loopback/metadata destinations are rejected before opening a
     # connection. Hostnames are also checked after resolution by BlockClient.
     import ipaddress
