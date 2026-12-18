@@ -78,13 +78,16 @@ class RecordTests(unittest.TestCase):
             first = Identity.load_or_create(path)
             second = Identity.load_or_create(path)
             self.assertEqual(first.peer, second.peer)
-            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            # Windows uses inherited ACLs, not POSIX permission bits.
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             self.assertTrue(verify_record(second.sign_record(FIELDS)))
 
     def test_unreadable_key_file_is_an_error_not_a_new_identity(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "identity.key")
-            open(path, "w").write("not a key")
+            with open(path, "w") as key_file:
+                key_file.write("not a key")
             with self.assertRaises(RecordError):
                 Identity.load_or_create(path)
 
